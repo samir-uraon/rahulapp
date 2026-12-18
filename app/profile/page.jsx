@@ -245,7 +245,7 @@ export default function ProfilePage() {
       </button>
 
       <div className="min-w-0 ml-1">
-        <h1 className="truncate text-sm font-bold text-slate-900 sm:text-lg">
+        <h1 className="truncate text-[17px] font-bold text-slate-900 sm:text-lg">
           My Profile
         </h1>
         <p className="truncate text-[10px] text-slate-500 sm:text-xs">

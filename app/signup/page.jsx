@@ -5,6 +5,7 @@ import { signIn } from "next-auth/react";
 import { toast } from "react-hot-toast";
 import { ArrowLeft } from "lucide-react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 
 export default function Signup() {
   const [formData, setFormData] = useState({
@@ -16,6 +17,7 @@ export default function Signup() {
   });
 
   const [loading, setLoading] = useState(false);
+  const router=useRouter()
 
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const phoneRegex = /^[6-9]\d{9}$/;
@@ -119,7 +121,7 @@ export default function Signup() {
   };
 
   const handleBack = () => {
-    window.location.href = "/";
+  router.back()
   };
 
   return (

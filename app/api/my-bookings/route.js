@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import clientPromise from "@/lib/mongodb";
@@ -322,17 +321,20 @@ function getBookingTime(booking) {
   return null;
 }
 
-function getDoctorSchedule(booking, doctor) {
+function getProviderSchedule(booking, provider) {
   return (
-    doctor?.schedule ||
-    doctor?.weeklySchedule ||
+    provider?.schedule ||
+    provider?.weeklySchedule ||
     booking?.doctor?.schedule ||
+    booking?.staff?.schedule ||
+    booking?.provider?.schedule ||
     booking?.doctorSchedule ||
+    booking?.providerSchedule ||
     {}
   );
 }
 
-function getCheckupStartTime(booking, doctor, sessionInfo = null) {
+function getCheckupStartTime(booking, provider, sessionInfo = null) {
   const slot = getBookingSlot(booking);
 
   const dateKey = getIndiaDateKey(getBookingDate(booking));
@@ -345,7 +347,7 @@ function getCheckupStartTime(booking, doctor, sessionInfo = null) {
         new Date(Date.UTC(year, month - 1, day)).getUTCDay()
       ];
 
-    const schedule = getDoctorSchedule(booking, doctor);
+    const schedule = getProviderSchedule(booking, provider);
 
     const scheduleSlots = Array.isArray(schedule?.[dayKey]?.slots)
       ? schedule[dayKey].slots
@@ -398,15 +400,17 @@ function getCheckupStartTime(booking, doctor, sessionInfo = null) {
   return null;
 }
 
-function getDuration(booking, doctor) {
+function getDuration(booking, provider) {
   const values = [
     booking.duration,
     booking.checkupDuration,
+    booking.serviceDuration,
     booking.appointment?.duration,
     booking.booking?.duration,
-    doctor?.duration,
-    doctor?.checkupDuration,
-    doctor?.consultationDuration,
+    provider?.duration,
+    provider?.checkupDuration,
+    provider?.serviceDuration,
+    provider?.consultationDuration,
     15,
   ];
 
@@ -430,24 +434,11 @@ function getPriority(booking) {
     .trim()
     .toLowerCase();
 
-  const patientType = String(
-    booking.patientType ||
-    booking.patient?.type ||
-    booking.patient?.patientType ||
-    ""
-  )
-    .trim()
-    .toLowerCase();
-
-  if (priority === "emergency" || patientType === "emergency") {
+  if (priority === "emergency" || booking.isEmergency === true) {
     return 0;
   }
 
-  if (
-    priority === "elderly" ||
-    patientType === "elderly" ||
-    booking.isElderly === true
-  ) {
+  if (priority === "elderly" || booking.isElderly === true) {
     return 1;
   }
 
@@ -507,10 +498,10 @@ function getCancellationInfo(booking) {
   ) {
     cancelledBy = "doctor";
   } else if (
-    rawCancelledBy.includes("patient") ||
+    rawCancelledBy.includes("customer") ||
     rawCancelledBy.includes("user")
   ) {
-    cancelledBy = "patient";
+    cancelledBy = "customer";
   }
 
   const status = normalizeStatus(booking.status);
@@ -553,20 +544,32 @@ function getCancellationInfo(booking) {
   };
 }
 
-function getClinicId(booking) {
+function getBusinessId(booking) {
   return String(
+    booking.businessId ||
     booking.clinicId ||
+    booking.storeId ||
+    booking.business?._id ||
+    booking.business?.id ||
     booking.clinic?._id ||
     booking.clinic?.id ||
+    booking.store?._id ||
+    booking.store?.id ||
     ""
   );
 }
 
-function getDoctorId(booking) {
+function getProviderId(booking) {
   return String(
+    booking.providerId ||
     booking.doctorId ||
+    booking.staffId ||
+    booking.provider?._id ||
+    booking.provider?.id ||
     booking.doctor?._id ||
     booking.doctor?.id ||
+    booking.staff?._id ||
+    booking.staff?.id ||
     ""
   );
 }
@@ -594,10 +597,10 @@ function compareBookings(a, b) {
   return getCreatedTime(a) - getCreatedTime(b);
 }
 
-function sameDoctor(a, b) {
+function sameProvider(a, b) {
   return (
-    getDoctorId(a) !== "" &&
-    getDoctorId(a) === getDoctorId(b)
+    getProviderId(a) !== "" &&
+    getProviderId(a) === getProviderId(b)
   );
 }
 
@@ -614,8 +617,8 @@ function deduplicateBookings(bookings) {
       [
         booking.userId || "",
         booking.email || booking.userEmail || "",
-        getClinicId(booking),
-        getDoctorId(booking),
+        getBusinessId(booking),
+        getProviderId(booking),
         getIndiaDateKey(getBookingDate(booking)) || "",
         getBookingTime(booking) ?? "",
       ].join("|");
@@ -641,7 +644,7 @@ function deduplicateBookings(bookings) {
   return [...unique.values()];
 }
 
-function getScheduledBaseMinutes(booking, doctor, sessionInfo = null) {
+function getScheduledBaseMinutes(booking, provider, sessionInfo = null) {
   const slot = getBookingSlot(booking);
 
   const slotOpen = parseTime(
@@ -650,7 +653,7 @@ function getScheduledBaseMinutes(booking, doctor, sessionInfo = null) {
 
   const checkupStart = getCheckupStartTime(
     booking,
-    doctor,
+    provider,
     sessionInfo
   );
 
@@ -665,7 +668,7 @@ function getScheduledBaseMinutes(booking, doctor, sessionInfo = null) {
   return values.length > 0 ? Math.max(...values) : null;
 }
 
-// Patient-specific serving start. Never use teamSession.startedAt here.
+// Customer-specific serving start. Never use teamSession.startedAt here.
 function getActualSessionStart(booking) {
   const values = [
     booking.sessionStartedAt,
@@ -684,12 +687,12 @@ function getActualSessionStart(booking) {
   return null;
 }
 
-// Doctor's team session start.
+// Provider's team session start.
 function getTeamSessionStartedAt(sessionInfo) {
   return toDate(sessionInfo?.startedAt);
 }
 
-function makeSessionKey(doctorId, dateKey, slotOpen, sessionId = null) {
+function makeSessionKey(providerId, dateKey, slotOpen, sessionId = null) {
   const sessionOpen =
     parseTime(slotOpen) !== null
       ? String(parseTime(slotOpen))
@@ -700,7 +703,7 @@ function makeSessionKey(doctorId, dateKey, slotOpen, sessionId = null) {
         ).trim().toLowerCase();
 
   return [
-    String(doctorId || ""),
+    String(providerId || ""),
     String(dateKey || ""),
     sessionOpen,
   ].join("|");
@@ -709,7 +712,7 @@ function makeSessionKey(doctorId, dateKey, slotOpen, sessionId = null) {
 function calculateQueueInfo(
   booking,
   queuePool,
-  doctor,
+  provider,
   now,
   sessionInfo = null,
   sessionByPair = new Map()
@@ -725,7 +728,7 @@ function calculateQueueInfo(
       (item) =>
         isActive(item.status) &&
         getIndiaDateKey(getBookingDate(item)) === dateKey &&
-        sameDoctor(item, booking)
+        sameProvider(item, booking)
     )
     .sort(compareBookings);
 
@@ -741,7 +744,7 @@ function calculateQueueInfo(
     const itemSlot = getBookingSlot(item);
 
     const itemSessionKey = makeSessionKey(
-      getDoctorId(item),
+      getProviderId(item),
       itemDateKey,
       itemSlot.open,
       `${itemSlot.open || ""}-${itemSlot.close || ""}`
@@ -750,11 +753,11 @@ function calculateQueueInfo(
     const itemSessionInfo =
       sessionByPair.get(itemSessionKey) || null;
 
-    const itemDoctor = item.doctor || doctor;
+    const itemProvider = item.provider || item.doctor || item.staff || provider;
 
     const itemBaseMinutes = getScheduledBaseMinutes(
       item,
-      itemDoctor,
+      itemProvider,
       itemSessionInfo
     );
 
@@ -786,7 +789,7 @@ function calculateQueueInfo(
       );
     }
 
-    const itemDuration = getDuration(item, itemDoctor);
+    const itemDuration = getDuration(item, itemProvider);
 
     const endMinutes = startMinutes + itemDuration;
 
@@ -820,7 +823,7 @@ function calculateQueueInfo(
 
   const ownBaseMinutes = getScheduledBaseMinutes(
     booking,
-    doctor,
+    provider,
     sessionInfo
   );
 
@@ -900,7 +903,7 @@ function calculateQueueInfo(
     peopleAhead,
     estimatedWaitMinutes,
     expectedTurnAt,
-    duration: getDuration(booking, doctor),
+    duration: getDuration(booking, provider),
     startMinutes: expectedStartMinutes,
   };
 }
@@ -908,7 +911,7 @@ function calculateQueueInfo(
 function serializeBooking(
   booking,
   sessionInfo,
-  doctor,
+  provider,
   queueInfo
 ) {
   const slotRaw = getBookingSlot(booking);
@@ -919,7 +922,7 @@ function serializeBooking(
 
   const checkupStartMinutes = getCheckupStartTime(
     booking,
-    doctor,
+    provider,
     sessionInfo
   );
 
@@ -982,7 +985,7 @@ function serializeBooking(
     booking.token?.number ||
     `A${String(sequenceNum).padStart(3, "0")}`;
 
-  const actualPatientStartedAt = getActualSessionStart(booking);
+  const actualCustomerStartedAt = getActualSessionStart(booking);
 
   const teamSessionStartedAt =
     getTeamSessionStartedAt(sessionInfo);
@@ -1037,6 +1040,43 @@ function serializeBooking(
     booking.byStaff === true ||
     booking.bystaff === true;
 
+  const resolvedBusinessId = getBusinessId(booking);
+  const resolvedProviderId =
+    getProviderId(booking) ||
+    String(provider?._id || provider?.id || "");
+
+  const resolvedBusinessName =
+    booking.businessName ||
+    booking.clinicName ||
+    booking.storeName ||
+    booking.business?.name ||
+    booking.clinic?.name ||
+    booking.store?.name ||
+    "Clinic";
+
+  const resolvedProviderName =
+    booking.providerName ||
+    booking.doctorName ||
+    booking.staffName ||
+    provider?.name ||
+    provider?.fullName ||
+    provider?.doctorName ||
+    booking.provider?.name ||
+    booking.doctor?.name ||
+    booking.staff?.name ||
+    "Doctor";
+
+  const customerObj =
+    booking.customer && typeof booking.customer === "object"
+      ? booking.customer
+      : {
+          name: booking.customerName || "",
+          phone: booking.customerPhone || booking.phone || "",
+          bookingFor: booking.bookingFor || "self",
+          age: booking.customerAge ?? booking.age ?? null,
+          gender: booking.customerGender || booking.gender || "",
+        };
+
   return {
     _id: String(booking._id),
 
@@ -1049,28 +1089,22 @@ function serializeBooking(
       booking.userId || booking.user || ""
     ),
 
+    category: booking.category || "clinic",
+
     createdAt,
     updatedAt,
     rescheduledAt,
     bookedAt: createdAt,
 
-    clinicId: getClinicId(booking),
+    businessId: resolvedBusinessId,
+    businessName: resolvedBusinessName,
+    clinicId: resolvedBusinessId,
+    clinicName: resolvedBusinessName,
 
-    clinicName:
-      booking.clinicName ||
-      booking.clinic?.name ||
-      "Clinic",
-
-    doctorId:
-      getDoctorId(booking) ||
-      String(doctor?._id || doctor?.id || ""),
-
-    doctorName:
-      booking.doctorName ||
-      doctor?.name ||
-      doctor?.doctorName ||
-      booking.doctor?.name ||
-      "Doctor",
+    providerId: resolvedProviderId,
+    providerName: resolvedProviderName,
+    doctorId: resolvedProviderId,
+    doctorName: resolvedProviderName,
 
     bookingDate: dateKey,
 
@@ -1091,11 +1125,24 @@ function serializeBooking(
       booking.priority || "normal"
     ).toLowerCase(),
 
-    patient: booking.patient || {},
+    customer: customerObj,
 
-    patientType: String(
-      booking.patientType ||
-      booking.patient?.type ||
+    customerName:
+      booking.customerName || customerObj.name || "",
+
+    customerPhone:
+      booking.customerPhone || booking.phone || customerObj.phone || "",
+
+    customerAge:
+      booking.customerAge ?? customerObj.age ?? null,
+
+    customerGender:
+      booking.customerGender || customerObj.gender || "",
+
+    bookingFor: String(
+      booking.bookingFor ||
+      customerObj.bookingFor ||
+      customerObj.type ||
       "self"
     ).toLowerCase(),
 
@@ -1130,9 +1177,9 @@ function serializeBooking(
 
     sessionCancelled: sessionInfo?.cancel === true,
 
-    // Patient-specific serving information
-    patientStartedAt: actualPatientStartedAt
-      ? actualPatientStartedAt.toISOString()
+    // Customer-specific serving information
+    customerStartedAt: actualCustomerStartedAt
+      ? actualCustomerStartedAt.toISOString()
       : null,
 
     peopleAhead: queueInfo.peopleAhead,
@@ -1293,7 +1340,7 @@ export async function GET(request) {
       );
     }
 
-    // 1. Fetch patient's bookings
+    // 1. Fetch customer's bookings
     const bookingDocuments = await bookingsCollection
       .find({
         $or: userQuery,
@@ -1312,24 +1359,34 @@ export async function GET(request) {
     const sessionConditions = [];
 
     for (const booking of bookingDocuments) {
-      const doctorId = getDoctorId(booking);
+      const providerId = getProviderId(booking);
 
       const dateKey = getIndiaDateKey(
         getBookingDate(booking)
       );
 
-      if (!doctorId || !dateKey) continue;
+      if (!providerId || !dateKey) continue;
 
-      const doctorCandidates = new Set();
+      const providerCandidates = new Set();
 
-      addIdCandidates(doctorCandidates, doctorId);
+      addIdCandidates(providerCandidates, providerId);
 
-      sessionConditions.push({
-        doctorId: {
-          $in: [...doctorCandidates],
+      const idList = [...providerCandidates];
+
+      sessionConditions.push(
+        {
+          doctorId: { $in: idList },
+          date: dateKey,
         },
-        date: dateKey,
-      });
+        {
+          providerId: { $in: idList },
+          date: dateKey,
+        },
+        {
+          staffId: { $in: idList },
+          date: dateKey,
+        }
+      );
     }
 
     const teamSessions = sessionConditions.length
@@ -1344,16 +1401,19 @@ export async function GET(request) {
           .toArray()
       : [];
 
-    // Match sessions using doctorId + date + slotOpen
+    // Match sessions using providerId/doctorId + date + slotOpen
     const sessionByPair = new Map();
 
     for (const session of teamSessions) {
-      if (!session?.doctorId || !session?.date) {
+      const sessionProviderId =
+        session?.providerId || session?.doctorId || session?.staffId;
+
+      if (!sessionProviderId || !session?.date) {
         continue;
       }
 
       const key = makeSessionKey(
-        session.doctorId,
+        sessionProviderId,
         session.date,
         session.slotOpen,
         session.sessionId
@@ -1381,35 +1441,45 @@ export async function GET(request) {
     const queueConditions = [];
 
     for (const booking of bookingDocuments) {
-      const doctorId = getDoctorId(booking);
+      const providerId = getProviderId(booking);
 
       const dateKey = getIndiaDateKey(
         getBookingDate(booking)
       );
 
-      if (!doctorId || !dateKey) continue;
+      if (!providerId || !dateKey) continue;
 
-      const doctorCandidates = new Set();
+      const providerCandidates = new Set();
 
-      addIdCandidates(doctorCandidates, doctorId);
+      addIdCandidates(providerCandidates, providerId);
 
-      queueConditions.push({
-        doctorId: {
-          $in: [...doctorCandidates],
+      const idList = [...providerCandidates];
+
+      const activeStatusList = [
+        "waiting",
+        "serving",
+        "in-progress",
+        "in_progress",
+        "in progress",
+        "Waiting",
+        "Serving",
+        "In Progress",
+      ];
+
+      queueConditions.push(
+        {
+          doctorId: { $in: idList },
+          status: { $in: activeStatusList },
         },
-        status: {
-          $in: [
-            "waiting",
-            "serving",
-            "in-progress",
-            "in_progress",
-            "in progress",
-            "Waiting",
-            "Serving",
-            "In Progress",
-          ],
+        {
+          providerId: { $in: idList },
+          status: { $in: activeStatusList },
         },
-      });
+        {
+          staffId: { $in: idList },
+          status: { $in: activeStatusList },
+        }
+      );
     }
 
     const otherQueueBookings = queueConditions.length
@@ -1429,7 +1499,7 @@ export async function GET(request) {
     const now = new Date();
 
     const result = bookingDocuments.map((booking) => {
-      const doctorId = getDoctorId(booking);
+      const providerId = getProviderId(booking);
 
       const dateKey = getIndiaDateKey(
         getBookingDate(booking)
@@ -1438,7 +1508,7 @@ export async function GET(request) {
       const slot = getBookingSlot(booking);
 
       const sessionKey = makeSessionKey(
-        doctorId,
+        providerId,
         dateKey,
         slot.open,
         `${slot.open || ""}-${slot.close || ""}`
@@ -1447,12 +1517,12 @@ export async function GET(request) {
       const sessionInfo =
         sessionByPair.get(sessionKey) || null;
 
-      const doctor = booking.doctor || null;
+      const provider = booking.provider || booking.doctor || booking.staff || null;
 
       const queueInfo = calculateQueueInfo(
         booking,
         queuePool,
-        doctor,
+        provider,
         now,
         sessionInfo,
         sessionByPair
@@ -1461,7 +1531,7 @@ export async function GET(request) {
       return serializeBooking(
         booking,
         sessionInfo,
-        doctor,
+        provider,
         queueInfo
       );
     });

@@ -81,6 +81,7 @@ export const authOptions = {
             id: user._id.toString(),
             name: user.name,
             email: user.email,
+            image: null,
             phone: user.phone || "",
             role: user.role || "user",
 
@@ -91,7 +92,7 @@ export const authOptions = {
             latitude: user.location?.latitude ?? user.latitude ?? null,
             longitude: user.location?.longitude ?? user.longitude ?? null,
             webPushEnabled: user.webPushEnabled === true,
-              expoPushEnabled: user.expoPushEnabled === true,
+            expoPushEnabled: user.expoPushEnabled === true,
           };
         } catch (error) {
           console.error("Authentication error:", error);
@@ -128,12 +129,16 @@ export const authOptions = {
             return false;
           }
 
+          // SAVE GOOGLE IMAGE IN USER OBJECT ONLY
+          const googleImage = user.image || null;
+
           const existingUser = await users.findOne({ email });
 
           if (existingUser) {
             user.id = existingUser._id.toString();
             user.name = existingUser.name;
             user.email = existingUser.email;
+            user.image = googleImage;
             user.phone = existingUser.phone || "";
             user.role = existingUser.role || "user";
 
@@ -142,8 +147,9 @@ export const authOptions = {
               existingUser.address ||
               existingUser.locationName ||
               "";
-user.webPushEnabled = existingUser.webPushEnabled === true;
-user.expoPushEnabled = existingUser.expoPushEnabled === true;
+
+            user.webPushEnabled = existingUser.webPushEnabled === true;
+            user.expoPushEnabled = existingUser.expoPushEnabled === true;
             user.locationName = existingUser.locationName || "";
             user.address = existingUser.address || "";
 
@@ -157,7 +163,7 @@ user.expoPushEnabled = existingUser.expoPushEnabled === true;
               existingUser.longitude ??
               null;
 
-            // Save default role if missing, without changing existing roles
+            // Save default role if missing
             if (!existingUser.role) {
               await users.updateOne(
                 { _id: existingUser._id },
@@ -176,24 +182,24 @@ user.expoPushEnabled = existingUser.expoPushEnabled === true;
             password: null,
             role: "user",
             isVerified: true,
-webPushEnabled: false,
-expoPushEnabled: false,
+            webPushEnabled: false,
+            expoPushEnabled: false,
             locationName: "",
             address: "",
             location: {
               latitude: null,
               longitude: null,
             },
-
             createdAt: new Date(),
           });
 
           user.id = result.insertedId.toString();
           user.email = email;
+          user.image = googleImage;
           user.phone = "";
           user.role = "user";
-user.webPushEnabled = false;
-user.expoPushEnabled = false;
+          user.webPushEnabled = false;
+          user.expoPushEnabled = false;
           user.location = "";
           user.locationName = "";
           user.address = "";
@@ -217,9 +223,12 @@ user.expoPushEnabled = false;
         token.id = user.id;
         token.name = user.name;
         token.email = user.email;
+        token.image = user.image || null;
         token.phone = user.phone || "";
-token.webPushEnabled = user.webPushEnabled === true;
-token.expoPushEnabled = user.expoPushEnabled === true;
+
+        token.webPushEnabled = user.webPushEnabled === true;
+        token.expoPushEnabled = user.expoPushEnabled === true;
+
         // ROLE
         token.role = user.role || "user";
 
@@ -240,12 +249,14 @@ token.expoPushEnabled = user.expoPushEnabled === true;
         if (session.phone !== undefined) {
           token.phone = session.phone;
         }
+
         if (session.webPushEnabled !== undefined) {
-  token.webPushEnabled = session.webPushEnabled === true;
-}
-  if (session.expoPushEnabled !== undefined) {
-  token.expoPushEnabled = session.expoPushEnabled === true;
-}
+          token.webPushEnabled = session.webPushEnabled === true;
+        }
+
+        if (session.expoPushEnabled !== undefined) {
+          token.expoPushEnabled = session.expoPushEnabled === true;
+        }
 
         if (session.locationName !== undefined) {
           token.locationName = session.locationName;
@@ -284,11 +295,13 @@ token.expoPushEnabled = user.expoPushEnabled === true;
       if (session.user) {
         session.user.id = token.id;
         session.user.name = token.name;
-
         session.user.email = token.email;
+        session.user.image = token.image || null;
         session.user.phone = token.phone || "";
-session.user.webPushEnabled = token.webPushEnabled === true;
-session.user.expoPushEnabled = token.expoPushEnabled === true;
+
+        session.user.webPushEnabled = token.webPushEnabled === true;
+        session.user.expoPushEnabled = token.expoPushEnabled === true;
+
         // ROLE
         session.user.role = token.role || "user";
 

@@ -290,7 +290,7 @@ function getCreatedBy(paymentOrder) {
 
   return {
     id: normalizeId(creator.id || paymentOrder?.userId),
-    role: String(creator.role || "patient").trim().toLowerCase(),
+    role: String(creator.role || "customer").trim().toLowerCase(),
     name: String(creator.name || "").trim(),
     email: normalizeEmail(creator.email || paymentOrder?.userEmail),
   };
@@ -327,7 +327,7 @@ async function savePaymentRecord(
         userEmail,
         createdBy: createdBy || {
           id: userId,
-          role: "patient",
+          role: "customer",
           name: "",
           email: userEmail,
         },
@@ -353,12 +353,12 @@ async function savePaymentRecord(
 }
 
 /*
- * Emergency notification helper.
- * Calls /api/notifications/send only when invoked for an emergency booking.
+- Emergency notification helper.
+- Calls /api/notifications/send only when invoked for an emergency booking.
  */
 async function sendEmergencyNotification(
   request,
-  { providerId, doctorId, patientName, arrivalTime, bookingReference }
+  { providerId, doctorId, customerName, arrivalTime, bookingReference }
 ) {
   try {
     const targetId = providerId || doctorId;
@@ -380,7 +380,7 @@ async function sendEmergencyNotification(
         : "as soon as possible";
 
     const message =
-      `Emergency patient ${patientName} will arrive ` +
+      `Emergency patient ${customerName} will arrive ` +
       `${arrivalMessage}. Please prepare for the patient's arrival.`;
 
     const notificationUrl = new URL("/api/notifications/send", request.url);
@@ -647,31 +647,21 @@ export async function POST(request) {
     const collectionName = CATEGORY_COLLECTIONS[category];
     const now = new Date();
 
-    // 7. Read saved customer/patient and appointment details.
-    const customer = paymentOrder.customer || paymentOrder.patient || {};
+    // 7. Read saved customer and appointment details.
+    const customer = paymentOrder.customer || {};
     const appointment = paymentOrder.appointment || {};
     const slot = appointment.slot || {};
 
     const customerName = String(
-      customer.name ||
-        paymentOrder.customerName ||
-        paymentOrder.patientName ||
-        ""
+      customer.name || paymentOrder.customerName || ""
     ).trim();
 
     const customerPhone = String(
-      customer.phone ||
-        paymentOrder.customerPhone ||
-        paymentOrder.patientPhone ||
-        paymentOrder.phone ||
-        ""
+      customer.phone || paymentOrder.customerPhone || paymentOrder.phone || ""
     ).trim();
 
-    const customerType = String(
-      customer.type ||
-        paymentOrder.bookingFor ||
-        paymentOrder.patientType ||
-        "self"
+    const bookingFor = String(
+      customer.bookingFor || customer.type || paymentOrder.bookingFor || "self"
     ).trim();
 
     const customerAge = customer.age ?? paymentOrder.age ?? null;
@@ -770,10 +760,9 @@ export async function POST(request) {
         notificationResult = await sendEmergencyNotification(request, {
           providerId: existingProviderId,
           doctorId: existingProviderId,
-          patientName:
+          customerName:
             existingBooking.customerName ||
-            existingBooking.patientName ||
-            existingBooking.patient?.name ||
+            existingBooking.customer?.name ||
             customerName,
           arrivalTime: existingBooking.arrivalTime ?? arrivalTime,
           bookingReference:
@@ -845,10 +834,9 @@ export async function POST(request) {
           notificationResult = await sendEmergencyNotification(request, {
             providerId: retryProviderId,
             doctorId: retryProviderId,
-            patientName:
+            customerName:
               retryBooking.customerName ||
-              retryBooking.patientName ||
-              retryBooking.patient?.name ||
+              retryBooking.customer?.name ||
               customerName,
             arrivalTime: retryBooking.arrivalTime ?? arrivalTime,
             bookingReference:
@@ -1125,7 +1113,7 @@ export async function POST(request) {
     const customerData = {
       name: customerName,
       phone: customerPhone,
-      type: customerType,
+      bookingFor,
       age: customerAge,
       gender: customerGender,
     };
@@ -1195,17 +1183,12 @@ export async function POST(request) {
       },
 
       customer: customerData,
-      patient: customerData,
 
       customerName,
       customerPhone,
+      bookingFor,
       customerAge,
       customerGender,
-
-      patientName: customerName,
-      patientPhone: customerPhone,
-      patientAge: customerAge,
-      patientGender: customerGender,
 
       priority,
       isEmergency,
@@ -1279,7 +1262,7 @@ export async function POST(request) {
       notificationResult = await sendEmergencyNotification(request, {
         providerId,
         doctorId: providerId,
-        patientName: customerName,
+        customerName,
         arrivalTime,
         bookingReference,
       });

@@ -288,11 +288,8 @@ export async function POST(request) {
       doctorId,
       staffId,
 
-      patientName,
       customerName,
-      patientType,
       bookingFor,
-      patientPhone,
       customerPhone,
       phone,
 
@@ -337,13 +334,8 @@ export async function POST(request) {
       providerId || doctorId || staffId
     );
 
-    const rawCustomerName =
-      typeof customerName === "string" && customerName.trim()
-        ? customerName
-        : patientName;
-
     const normalizedCustomerName =
-      typeof rawCustomerName === "string" ? rawCustomerName.trim() : "";
+      typeof customerName === "string" ? customerName.trim() : "";
 
     const selectedDate = appointmentDate || date;
 
@@ -451,7 +443,7 @@ export async function POST(request) {
       }
 
       if (account) {
-        accountType = "patient";
+        accountType = "customer";
       }
     }
 
@@ -465,7 +457,7 @@ export async function POST(request) {
       );
     }
 
-    if (!["patient", "user", "doctor", "staff", "provider"].includes(accountType)) {
+    if (!["customer", "patient", "user", "doctor", "staff", "provider"].includes(accountType)) {
       return jsonResponse(
         {
           success: false,
@@ -792,10 +784,10 @@ export async function POST(request) {
     }
 
     // --------------------------------------------------
-    // 10. CUSTOMER / PATIENT DETAILS
+    // 10. CUSTOMER DETAILS
     // --------------------------------------------------
 
-    const rawPhone = customerPhone || patientPhone || phone;
+    const rawPhone = customerPhone || phone;
     const normalizedCustomerPhone =
       typeof rawPhone === "string" ? rawPhone.trim() : userPhone;
 
@@ -809,9 +801,10 @@ export async function POST(request) {
       );
     }
 
-    const rawType = bookingFor || patientType;
-    const normalizedCustomerType =
-      typeof rawType === "string" && rawType.trim() ? rawType.trim() : "self";
+    const normalizedBookingFor =
+      typeof bookingFor === "string" && bookingFor.trim()
+        ? bookingFor.trim()
+        : "self";
 
     const emergency =
       isEmergency === true ||
@@ -897,7 +890,7 @@ export async function POST(request) {
     const customerData = {
       name: normalizedCustomerName,
       phone: normalizedCustomerPhone,
-      type: normalizedCustomerType,
+      bookingFor: normalizedBookingFor,
       age: normalizedAge,
       gender,
     };
@@ -937,7 +930,6 @@ export async function POST(request) {
       doctorName: resolvedProviderName,
 
       customer: customerData,
-      patient: customerData,
 
       priority: normalizedBookingPriority,
       isEmergency: emergency,
@@ -994,7 +986,6 @@ export async function POST(request) {
       doctorName: resolvedProviderName,
 
       customerName: normalizedCustomerName,
-      patientName: normalizedCustomerName,
 
       createdBy: accountType,
 
