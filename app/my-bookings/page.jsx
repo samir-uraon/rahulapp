@@ -7,6 +7,7 @@ import { toast } from "react-hot-toast";
 
 import Header from "@/components/Header";
 import GoUpButton from "@/components/GoUpButton";
+import EnableNotifications from "@/components/EnableNotifications";
 
 import {
   CalendarDays,
@@ -27,13 +28,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
-import EnableNotifications from "@/components/EnableNotifications";
 
 const INDIA_TIME_ZONE = "Asia/Kolkata";
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const BOOKINGS_CACHE_TTL = 30_000;
 const REFRESH_INTERVAL = 20_000;
+const HISTORY_PAGE_SIZE = 5;
 
 const HISTORY_STATUSES = [
   "completed",
@@ -70,6 +73,7 @@ function parseDate(value) {
   if (!text) return null;
 
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+
   if (dateOnly) {
     const [, y, m, d] = dateOnly;
     const year = Number(y);
@@ -77,6 +81,7 @@ function parseDate(value) {
     const day = Number(d);
 
     const date = new Date(year, month - 1, day);
+
     if (
       date.getFullYear() !== year ||
       date.getMonth() !== month - 1 ||
@@ -84,6 +89,7 @@ function parseDate(value) {
     ) {
       return null;
     }
+
     return date;
   }
 
@@ -123,6 +129,7 @@ function getIndiaDateKey(value) {
       ) {
         return null;
       }
+
       return `${y}-${m}-${d}`;
     }
   }
@@ -137,12 +144,16 @@ function getIndiaDateKey(value) {
     day: "2-digit",
   }).formatToParts(date);
 
-  const getPart = (type) => parts.find((part) => part.type === type)?.value;
+  const getPart = (type) =>
+    parts.find((part) => part.type === type)?.value;
+
   const year = getPart("year");
   const month = getPart("month");
   const day = getPart("day");
 
-  return year && month && day ? `${year}-${month}-${day}` : null;
+  return year && month && day
+    ? `${year}-${month}-${day}`
+    : null;
 }
 
 function getTodayDateKey() {
@@ -150,7 +161,10 @@ function getTodayDateKey() {
 }
 
 function formatDate(value) {
-  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+  if (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
+  ) {
     const [year, month, day] = value.trim().split("-").map(Number);
     const date = new Date(year, month - 1, day);
 
@@ -211,7 +225,7 @@ function formatDateTime(value) {
   }
 
   return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
+    timeZone: INDIA_TIME_ZONE,
     weekday: "long",
     day: "numeric",
     month: "short",
@@ -222,8 +236,13 @@ function formatDateTime(value) {
   }).format(date);
 }
 
+/* ----------------------------------
+    CANCELLATION HELPERS
+---------------------------------- */
+
 function getCancellationWindowInfo(booking) {
   const bookedAt = parseDate(getBookedAtValue(booking));
+
   const cancelledAt = parseDate(
     booking.cancelledAt ||
       booking.canceledAt ||
@@ -237,7 +256,8 @@ function getCancellationWindowInfo(booking) {
     return {
       available: true,
       withinTwoHours: true,
-      message: "Rescheduled/Cancelled by Doctor. Eligible for full refund.",
+      message:
+        "Rescheduled/Cancelled by Doctor. Eligible for full refund.",
     };
   }
 
@@ -249,7 +269,9 @@ function getCancellationWindowInfo(booking) {
     };
   }
 
-  const elapsedMs = cancelledAt.getTime() - bookedAt.getTime();
+  const elapsedMs =
+    cancelledAt.getTime() - bookedAt.getTime();
+
   if (elapsedMs < 0) {
     return {
       available: false,
@@ -262,8 +284,11 @@ function getCancellationWindowInfo(booking) {
   const totalMinutes = Math.floor(elapsedMs / 60_000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
+
   const elapsedLabel =
-    hours > 0 ? `${hours} hr ${minutes} min` : `${minutes} min`;
+    hours > 0
+      ? `${hours} hr ${minutes} min`
+      : `${minutes} min`;
 
   return {
     available: true,
@@ -288,17 +313,20 @@ function getCancellationEligibilityInfo(booking, now = Date.now()) {
   }
 
   const bookedAt = parseDate(getBookedAtValue(booking));
+
   if (!bookedAt) {
     return {
       available: false,
       refundable: null,
       remainingHours: 0,
       remainingMinutes: 0,
-      message: "Refund eligibility will be verified by the server.",
+      message:
+        "Refund eligibility will be verified by the server.",
     };
   }
 
   const bookedAtMs = bookedAt.getTime();
+
   if (!Number.isFinite(bookedAtMs) || !Number.isFinite(now)) {
     return {
       available: false,
@@ -314,9 +342,16 @@ function getCancellationEligibilityInfo(booking, now = Date.now()) {
 
   if (refundable) {
     const remainingMs = Math.max(0, TWO_HOURS - elapsedMs);
-    const totalRemainingMinutes = Math.floor(remainingMs / 60_000);
-    const remainingHours = Math.floor(totalRemainingMinutes / 60);
+    const totalRemainingMinutes = Math.floor(
+      remainingMs / 60_000
+    );
+
+    const remainingHours = Math.floor(
+      totalRemainingMinutes / 60
+    );
+
     const remainingMinutes = totalRemainingMinutes % 60;
+
     const remainingTimeLabel =
       remainingHours > 0
         ? `${remainingHours} hr ${remainingMinutes} min`
@@ -346,13 +381,27 @@ function getCancellationEligibilityInfo(booking, now = Date.now()) {
 ---------------------------------- */
 
 function parseTimeForQueue(value) {
-  if (value === null || value === undefined || value === "") return null;
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return null;
+  }
+
   if (typeof value === "number" && Number.isFinite(value)) {
-    return value >= 0 && value < 1440 ? Math.floor(value) : null;
+    return value >= 0 && value < 1440
+      ? Math.floor(value)
+      : null;
   }
 
   const text = String(value).trim();
-  const match = /^(\d{1,2})(?::(\d{1,2}))?(?::\d{2})?\s*(AM|PM)?$/i.exec(text);
+
+  const match =
+    /^(\d{1,2})(?::(\d{1,2}))?(?::\d{2})?\s*(AM|PM)?$/i.exec(
+      text
+    );
+
   if (!match) return null;
 
   let hours = Number(match[1]);
@@ -363,7 +412,9 @@ function parseTimeForQueue(value) {
 
   if (period) {
     if (hours < 1 || hours > 12) return null;
+
     hours %= 12;
+
     if (period === "PM") hours += 12;
   } else if (hours > 23) {
     return null;
@@ -372,28 +423,18 @@ function parseTimeForQueue(value) {
   return hours * 60 + minutes;
 }
 
-function getIndiaMinutes(value = new Date()) {
-  const date = value instanceof Date ? value : parseDate(value);
-  if (!date) return null;
-
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: INDIA_TIME_ZONE,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-
-  const hours = Number(parts.find((part) => part.type === "hour")?.value);
-  const minutes = Number(parts.find((part) => part.type === "minute")?.value);
-
-  return hours * 60 + minutes;
-}
-
 function formatTime(value) {
-  if (value === null || value === undefined || value === "") return "";
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return "";
+  }
 
   if (value instanceof Date || typeof value === "object") {
     const date = parseDate(value);
+
     if (!date) return "";
 
     return date.toLocaleTimeString("en-IN", {
@@ -405,18 +446,24 @@ function formatTime(value) {
   }
 
   const text = String(value).trim();
+
   if (!text) return "";
 
   const minutes = parseTimeForQueue(text);
+
   if (minutes !== null) {
     const hours = Math.floor(minutes / 60);
     const mins = minutes % 60;
     const period = hours >= 12 ? "PM" : "AM";
 
-    return `${hours % 12 || 12}:${String(mins).padStart(2, "0")} ${period}`;
+    return `${hours % 12 || 12}:${String(mins).padStart(
+      2,
+      "0"
+    )} ${period}`;
   }
 
   const date = parseDate(text);
+
   if (date && (text.includes("T") || text.endsWith("Z"))) {
     return date.toLocaleTimeString("en-IN", {
       timeZone: INDIA_TIME_ZONE,
@@ -444,9 +491,11 @@ function getSlot(booking) {
 
 function getSlotStartValue(booking) {
   const slot = getSlot(booking);
+
   if (typeof slot === "string") {
     return slot.split(/\s+-\s+/)[0] || "";
   }
+
   return (
     slot.open ||
     slot.start ||
@@ -459,6 +508,7 @@ function getSlotStartValue(booking) {
 
 function getBookingTimeValue(booking) {
   const slot = getSlot(booking);
+
   return (
     booking.bookingTime ||
     booking.bookTime ||
@@ -472,6 +522,7 @@ function getBookingTimeValue(booking) {
 
 function getCheckupStartValue(booking) {
   const slot = getSlot(booking);
+
   return (
     booking.checkupStartTime ||
     booking.appointment?.checkupStartTime ||
@@ -482,11 +533,25 @@ function getCheckupStartValue(booking) {
   );
 }
 
+/* Only the people-ahead value is used for the queue display. */
 function getPeopleAhead(booking) {
-  const value = booking.peopleAhead ?? booking.queue?.peopleAhead;
-  if (value === null || value === undefined || value === "") return null;
+  const value =
+    booking.peopleAhead ??
+    booking.queue?.peopleAhead;
+
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return null;
+  }
+
   const number = Number(value);
-  return Number.isFinite(number) ? Math.max(0, number) : null;
+
+  return Number.isFinite(number)
+    ? Math.max(0, number)
+    : null;
 }
 
 function getDuration(booking) {
@@ -496,9 +561,19 @@ function getDuration(booking) {
     booking.consultationDuration ??
     booking.queue?.duration;
 
-  if (value === null || value === undefined || value === "") return null;
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return null;
+  }
+
   const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : null;
+
+  return Number.isFinite(number) && number > 0
+    ? number
+    : null;
 }
 
 function normalizeStatus(status) {
@@ -527,12 +602,14 @@ function normalizeStatus(status) {
 function isDoctorPendingAction(booking) {
   return (
     normalizeStatus(booking?.status) === "pending" &&
-    (booking?.byDoctor === true || booking?.bydoctor === true)
+    (booking?.byDoctor === true ||
+      booking?.bydoctor === true)
   );
 }
 
 function canCancelBooking(booking) {
   const status = normalizeStatus(booking.status);
+
   if (isDoctorPendingAction(booking)) return true;
 
   const blockedStatuses = [
@@ -562,9 +639,14 @@ function getDisplayStatus(booking) {
 
 function getCancellationActor(booking) {
   const actor = normalizeStatus(
-    booking?.cancelledBy || booking?.cancellationBy || ""
+    booking?.cancelledBy ||
+      booking?.cancellationBy ||
+      ""
   );
-  const reason = String(booking?.cancellationReason || "").toLowerCase();
+
+  const reason = String(
+    booking?.cancellationReason || ""
+  ).toLowerCase();
 
   if (
     booking?.byDoctor === true ||
@@ -593,6 +675,7 @@ function getCancellationLabel(booking) {
   if (actor === "doctor" || booking?.byDoctor || booking?.bydoctor) {
     return "Cancelled by Doctor";
   }
+
   if (actor === "patient") {
     return "Cancelled by You";
   }
@@ -611,7 +694,10 @@ function getCancellationDescription(booking) {
     return "You cancelled this appointment.";
   }
 
-  return booking?.cancellationReason || "This appointment was cancelled.";
+  return (
+    booking?.cancellationReason ||
+    "This appointment was cancelled."
+  );
 }
 
 function isHistoryStatus(status) {
@@ -622,68 +708,68 @@ function isActiveStatus(status) {
   return !isHistoryStatus(status);
 }
 
-function getActualArrivalTime(booking) {
-  const teamSession = booking.teamSession || booking.session || {};
-  return (
-    teamSession.startedAt ||
-    teamSession.startTime ||
-    teamSession.sessionStartedAt ||
-    teamSession.checkupStartTime ||
-    booking.sessionStartedAt ||
-    booking.arrivalTime ||
-    booking.queue?.arrivalTime ||
-    booking.actualStartTime ||
-    booking.actualCheckupTime ||
-    booking.actualTime ||
-    null
-  );
-}
+/* ----------------------------------
+    DOCTOR SESSION STATUS
+---------------------------------- */
 
 function getSessionStartDisplay(booking) {
-  const sessionCreatedAt = booking?.sessionCreatedAt;
-  const sessionStartedAt = booking?.sessionStartedAt;
+  const sessionStatus = String(
+    booking?.sessionStatus || ""
+  )
+    .trim()
+    .toLowerCase()
+    .replaceAll("_", "-");
 
-  if (sessionStartedAt) {
+  if (
+    booking?.sessionCancelled === true ||
+    sessionStatus === "cancelled"
+  ) {
     return {
-      label: `Doctor started at ${formatTime(sessionStartedAt)}`,
-      started: true,
-      sessionCreatedAt,
-      sessionStartedAt,
-    };
-  }
-
-  if (sessionCreatedAt) {
-    return {
-      label: `Session created at ${formatTime(sessionCreatedAt)}`,
+      label: "Session cancelled",
       started: false,
-      sessionCreatedAt,
-      sessionStartedAt: null,
     };
   }
+
+  const started =
+    Boolean(booking?.sessionStartedAt) ||
+    [
+      "started",
+      "active",
+      "in-progress",
+      "serving",
+    ].includes(sessionStatus);
 
   return {
-    label: "Session time unavailable",
-    started: false,
-    sessionCreatedAt: null,
-    sessionStartedAt: null,
+    label: started ? "Started" : "Not started yet",
+    started,
   };
 }
+
+/* ----------------------------------
+    SORTING
+---------------------------------- */
 
 function getBookingSortTime(booking) {
   return (
     parseTimeForQueue(
-      getCheckupStartValue(booking) || getBookingTimeValue(booking)
+      getCheckupStartValue(booking) ||
+        getBookingTimeValue(booking)
     ) ?? Number.MAX_SAFE_INTEGER
   );
 }
 
 function getBookingSortDate(booking) {
   const key = getIndiaDateKey(getDateValue(booking));
-  return key ? Number(key.replaceAll("-", "")) : Number.MAX_SAFE_INTEGER;
+
+  return key
+    ? Number(key.replaceAll("-", ""))
+    : Number.MAX_SAFE_INTEGER;
 }
 
 function getPriorityRank(booking) {
-  const priority = String(booking.priority || "normal")
+  const priority = String(
+    booking.priority || "normal"
+  )
     .trim()
     .toLowerCase();
 
@@ -698,7 +784,6 @@ function getPriorityRank(booking) {
 
 function sortBookings(bookings) {
   return [...bookings].sort((a, b) => {
-    // 1. Priority ranking: Emergency > Pending > Normal
     const priorityDifference =
       getPriorityRank(a) - getPriorityRank(b);
 
@@ -706,7 +791,6 @@ function sortBookings(bookings) {
       return priorityDifference;
     }
 
-    // 2. Appointment date
     const dateDifference =
       getBookingSortDate(a) - getBookingSortDate(b);
 
@@ -714,7 +798,6 @@ function sortBookings(bookings) {
       return dateDifference;
     }
 
-    // 3. Appointment time
     const timeDifference =
       getBookingSortTime(a) - getBookingSortTime(b);
 
@@ -722,9 +805,11 @@ function sortBookings(bookings) {
       return timeDifference;
     }
 
-    // 4. Booking creation time
-    const aCreated = parseDate(a.createdAt)?.getTime() || 0;
-    const bCreated = parseDate(b.createdAt)?.getTime() || 0;
+    const aCreated =
+      parseDate(a.createdAt)?.getTime() || 0;
+
+    const bCreated =
+      parseDate(b.createdAt)?.getTime() || 0;
 
     return aCreated - bCreated;
   });
@@ -736,6 +821,7 @@ function getSlotTimes(booking) {
 
   if (typeof slot === "string") {
     const parts = slot.split(/\s+-\s+/);
+
     return {
       start: formatTime(start || parts[0] || ""),
       end: formatTime(parts[1] || ""),
@@ -760,11 +846,24 @@ function getSlotTimes(booking) {
 }
 
 function getPaymentAmount(booking) {
-  const rawVal = booking.paymentAmount ?? booking.originalPaymentAmount ?? booking.amount;
-  if (rawVal === undefined || rawVal === null || rawVal === "") return null;
+  const rawVal =
+    booking.paymentAmount ??
+    booking.originalPaymentAmount ??
+    booking.amount;
+
+  if (
+    rawVal === undefined ||
+    rawVal === null ||
+    rawVal === ""
+  ) {
+    return null;
+  }
 
   const numericVal = Number(rawVal) / 100;
-  if (!Number.isFinite(numericVal) || numericVal < 0) return null;
+
+  if (!Number.isFinite(numericVal) || numericVal < 0) {
+    return null;
+  }
 
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -773,6 +872,10 @@ function getPaymentAmount(booking) {
     maximumFractionDigits: 2,
   }).format(numericVal);
 }
+
+/* ----------------------------------
+    LOCATION HELPERS
+---------------------------------- */
 
 function getClinicCoordinates(booking) {
   const lat =
@@ -794,7 +897,7 @@ function getClinicCoordinates(booking) {
     booking.clinic?.lng ??
     booking.clinic?.longitude ??
     booking.clinic?.location?.lng ??
-    booking.clinic?.location?.latitude ??
+    booking.clinic?.location?.longitude ??
     null;
 
   const hasCoordinates =
@@ -818,16 +921,29 @@ function getClinicCoordinates(booking) {
   };
 }
 
-function getGoogleMapsUrl(booking, lat, lng, hasCoordinates, address) {
+function getGoogleMapsUrl(
+  booking,
+  lat,
+  lng,
+  hasCoordinates,
+  address
+) {
   if (hasCoordinates) {
     return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
   }
+
   if (address) {
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
       address
     )}`;
   }
-  const clinicName = booking.clinicName || booking.clinic?.name || "";
+
+  const clinicName =
+    booking.businessName ||
+    booking.clinicName ||
+    booking.clinic?.name ||
+    "";
+
   if (clinicName) {
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
       clinicName
@@ -836,6 +952,10 @@ function getGoogleMapsUrl(booking, lat, lng, hasCoordinates, address) {
 
   return null;
 }
+
+/* ----------------------------------
+    CACHE HELPERS
+---------------------------------- */
 
 function getBookingsCacheKey(session) {
   const userId = session?.user?.id;
@@ -849,6 +969,7 @@ function getCachedBookings(key) {
   if (!key) return null;
 
   const cached = bookingsCache.get(key);
+
   if (!cached) return null;
 
   if (Date.now() > cached.expiresAt) {
@@ -867,6 +988,10 @@ function setCachedBookings(key, bookings) {
     expiresAt: Date.now() + BOOKINGS_CACHE_TTL,
   });
 }
+
+/* ----------------------------------
+    STATUS BADGE
+---------------------------------- */
 
 function StatusBadge({ status, peopleAhead, booking }) {
   const normalized = normalizeStatus(status);
@@ -888,14 +1013,7 @@ function StatusBadge({ status, peopleAhead, booking }) {
 
   const labels = {
     pending: "Pending",
-    waiting:
-      peopleAhead !== null && peopleAhead !== undefined
-        ? Number(peopleAhead) === 0
-          ? "Your turn"
-          : `${peopleAhead} ${
-              Number(peopleAhead) === 1 ? "person" : "people"
-            } ahead`
-        : "Waiting",
+    waiting: "Waiting",
     confirmed: "Confirmed",
     completed: "Completed",
     cancelled: "Cancelled",
@@ -921,6 +1039,9 @@ function StatusBadge({ status, peopleAhead, booking }) {
   );
 }
 
+/* ----------------------------------
+    RESCHEDULE MODAL
+---------------------------------- */
 
 function RescheduleModal({ booking, onClose, onConfirm, loading }) {
   const [appointmentDate, setAppointmentDate] = useState("");
@@ -939,26 +1060,20 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
 
   const [selectedSlot, setSelectedSlot] = useState(null);
 
-  const bookingId = String(
-    booking?._id || booking?.id || ""
-  );
+  const bookingId = String(booking?._id || booking?.id || "");
 
   const doctorId = String(
     booking?.doctorId ||
+      booking?.providerId ||
       booking?.doctor?._id ||
-      (typeof booking?.doctor === "string"
-        ? booking.doctor
-        : "")
+      (typeof booking?.doctor === "string" ? booking.doctor : "")
   );
 
   const doctorName =
+    booking?.providerName ||
     booking?.doctorName ||
     booking?.doctor?.name ||
     "the Doctor";
-
-  // --------------------------------------------------
-  // SLOT IDENTIFICATION
-  // --------------------------------------------------
 
   const getSlotIdentifier = (slot) => {
     if (!slot) return "";
@@ -969,7 +1084,9 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
         (slot.open && slot.close
           ? `${slot.open}-${slot.close}`
           : slot.label || "")
-    ).trim().toLowerCase();
+    )
+      .trim()
+      .toLowerCase();
   };
 
   const formatSlot = (slot) => {
@@ -983,10 +1100,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
       ? formatTime(slot.time)
       : "Available Slot";
   };
-
-  // --------------------------------------------------
-  // LOAD AVAILABLE DATES
-  // --------------------------------------------------
 
   useEffect(() => {
     let cancelled = false;
@@ -1005,7 +1118,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
       setDatesError("");
       setAvailableDates([]);
       setAppointmentDate("");
-
       setSelectedSlot(null);
       setSelectedDoctorSchedule(null);
       setAvailableTimes([]);
@@ -1051,9 +1163,7 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
             !item.isHoliday
         );
 
-        setAppointmentDate(
-          firstAvailable?.value || ""
-        );
+        setAppointmentDate(firstAvailable?.value || "");
 
         if (!firstAvailable) {
           setDatesError(
@@ -1061,9 +1171,7 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
           );
         }
       } catch (error) {
-        if (cancelled || error.name === "AbortError") {
-          return;
-        }
+        if (cancelled || error.name === "AbortError") return;
 
         setDatesError(
           error.message || "Unable to load doctor schedule."
@@ -1087,10 +1195,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
     };
   }, [doctorId, bookingId, dateRefreshKey]);
 
-  // --------------------------------------------------
-  // LOAD SLOTS FOR SELECTED DATE
-  // --------------------------------------------------
-
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -1106,8 +1210,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
 
       setLoadingBookings(true);
       setBookingsError("");
-
-      // Never retain slots from the previous date.
       setSelectedSlot(null);
       setSelectedDoctorSchedule(null);
       setAvailableTimes([]);
@@ -1143,8 +1245,7 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
 
         if (cancelled) return;
 
-        const schedule =
-          data.selectedDoctorSchedule || {};
+        const schedule = data.selectedDoctorSchedule || {};
 
         const times = Array.isArray(data.availableTimes)
           ? data.availableTimes
@@ -1154,7 +1255,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
 
         setSelectedDoctorSchedule(schedule);
 
-        // Do not display slots if the date is inactive.
         if (
           schedule.active !== true ||
           schedule.isHoliday === true
@@ -1165,9 +1265,7 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
           setAvailableTimes(times);
         }
       } catch (error) {
-        if (cancelled || error.name === "AbortError") {
-          return;
-        }
+        if (cancelled || error.name === "AbortError") return;
 
         setBookingsError(
           error.message ||
@@ -1197,17 +1295,9 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
     bookingRefreshKey,
   ]);
 
-  // --------------------------------------------------
-  // SELECTED DATE INFORMATION
-  // --------------------------------------------------
-
   const selectedDateInfo = availableDates.find(
     (item) => item.value === appointmentDate
   );
-
-  // --------------------------------------------------
-  // VALIDATE SELECTED SLOT AGAINST LATEST RESPONSE
-  // --------------------------------------------------
 
   const latestSelectedSlot = selectedSlot
     ? availableTimes.find(
@@ -1238,10 +1328,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
     !bookingsError &&
     !loading;
 
-  // --------------------------------------------------
-  // DATE CHANGE
-  // --------------------------------------------------
-
   const handleDateChange = (event) => {
     const nextDate = event.target.value;
 
@@ -1258,17 +1344,11 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
     }
 
     setAppointmentDate(nextDate);
-
-    // Clear old date selection immediately.
     setSelectedSlot(null);
     setSelectedDoctorSchedule(null);
     setAvailableTimes([]);
     setBookingsError("");
   };
-
-  // --------------------------------------------------
-  // SLOT SELECTION
-  // --------------------------------------------------
 
   const handleSlotSelect = (slot) => {
     if (
@@ -1282,10 +1362,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
     setSelectedSlot(slot);
   };
 
-  // --------------------------------------------------
-  // RETRY
-  // --------------------------------------------------
-
   const retryDates = () => {
     setDatesError("");
     setDateRefreshKey((key) => key + 1);
@@ -1295,10 +1371,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
     setBookingsError("");
     setBookingRefreshKey((key) => key + 1);
   };
-
-  // --------------------------------------------------
-  // CONFIRM RESCHEDULE
-  // --------------------------------------------------
 
   const handleConfirm = () => {
     if (!appointmentDate) {
@@ -1344,22 +1416,13 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
       return;
     }
 
-    // Pass the latest API slot, not stale selected state.
-    onConfirm(
-      appointmentDate,
-      latestSelectedSlot
-    );
+    onConfirm(appointmentDate, latestSelectedSlot);
   };
-
-  // --------------------------------------------------
-  // UI
-  // --------------------------------------------------
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto scrollbar-thin bg-slate-950/60 p-3 backdrop-blur-md sm:p-5">
       <div className="my-auto flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/60 bg-white shadow-2xl">
 
-        {/* Header */}
         <div className="relative overflow-hidden bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-700 px-6 py-5">
           <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full bg-white/10 blur-2xl" />
           <div className="absolute -bottom-16 right-24 h-32 w-32 rounded-full bg-violet-300/20 blur-2xl" />
@@ -1402,10 +1465,8 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
           </div>
         </div>
 
-        {/* Content */}
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 sm:px-6">
 
-          {/* Date selection */}
           <section>
             <div className="mb-3 flex items-center justify-between">
               <div>
@@ -1458,9 +1519,7 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
                     <option
                       key={date.value}
                       value={date.value}
-                      disabled={
-                        date.isClosed || date.isHoliday
-                      }
+                      disabled={date.isClosed || date.isHoliday}
                     >
                       {date.label} ({date.weekday})
                       {date.isHoliday
@@ -1526,7 +1585,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
             )}
           </section>
 
-          {/* Time selection */}
           <section>
             <div className="mb-3 flex items-center justify-between">
               <div>
@@ -1606,8 +1664,7 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
                     getSlotIdentifier(selectedSlot) === slotId &&
                     Boolean(selectedSlot);
 
-                  const disabled =
-                    !isSlotSelectable(slot);
+                  const disabled = !isSlotSelectable(slot);
 
                   return (
                     <button
@@ -1683,7 +1740,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
             )}
           </section>
 
-          {/* Selected appointment summary */}
           {latestSelectedSlot && (
             <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
               <div className="flex items-center gap-2">
@@ -1708,7 +1764,6 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
           )}
         </div>
 
-        {/* Footer */}
         <div className="border-t border-gray-100 bg-white px-5 py-4 sm:px-6">
           <div className="flex gap-3">
             <button
@@ -1746,38 +1801,75 @@ function RescheduleModal({ booking, onClose, onConfirm, loading }) {
   );
 }
 
+/* ----------------------------------
+    BOOKING CARD
+---------------------------------- */
 
-
-function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) {
+function BookingCard({
+  booking,
+  now,
+  onCancel,
+  cancelling,
+  onRescheduleClick,
+}) {
   const [expanded, setExpanded] = useState(false);
 
   const { start, end } = getSlotTimes(booking);
 
+  // NEW API: customer
+  // Old API compatibility: patient
   const patient =
-    booking.patient && typeof booking.patient === "object"
+    booking.customer && typeof booking.customer === "object"
+      ? booking.customer
+      : booking.patient && typeof booking.patient === "object"
       ? booking.patient
       : {};
 
   const patientName =
-    patient.name || booking.patientName || booking.name || "Not specified";
-  const patientType = patient.type || booking.patientType || "self";
-  const patientAge = patient.age ?? booking.age;
-  const patientGender = patient.gender || booking.gender;
+    patient.name ||
+    booking.patientName ||
+    booking.name ||
+    "Not specified";
+
+  const patientType =
+    patient.bookingFor ||
+    patient.type ||
+    booking.bookingFor ||
+    booking.patientType ||
+    "self";
+
+  const patientAge =
+    patient.age ??
+    booking.age;
+
+  const patientGender =
+    patient.gender ||
+    booking.gender;
 
   const serviceName =
     booking.serviceName ||
+    booking.providerName ||
     booking.doctorName ||
     booking.service ||
     "Consultation";
 
+  // NEW API: businessName
   const clinicName =
+    booking.businessName ||
     booking.clinicName ||
     booking.clinic?.name ||
     booking.clinic?.clinicName ||
     "";
 
-  const { lat, lng, hasCoordinates } = getClinicCoordinates(booking);
-  const doctorName = booking.doctorName || booking.doctor?.name || "";
+  const { lat, lng, hasCoordinates } =
+    getClinicCoordinates(booking);
+
+  // NEW API: providerName
+  const doctorName =
+    booking.providerName ||
+    booking.doctorName ||
+    booking.doctor?.name ||
+    "";
 
   const address =
     booking.address ||
@@ -1797,12 +1889,17 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
 
   const status = getDisplayStatus(booking);
   const peopleAhead = getPeopleAhead(booking);
-  const sessionInfo = getSessionStartDisplay(booking, now);
+
+  // Only the session started state is displayed.
+  const sessionInfo = getSessionStartDisplay(booking);
+
   const duration = getDuration(booking);
   const paymentAmount = getPaymentAmount(booking);
 
   const isEmergency =
-    String(booking.priority || "").trim().toLowerCase() === "emergency";
+    String(booking.priority || "")
+      .trim()
+      .toLowerCase() === "emergency";
 
   const canShowQueue =
     !isEmergency &&
@@ -1837,11 +1934,19 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
       booking.originalPaymentAmount ??
       booking.amount;
 
-    if (rawVal === undefined || rawVal === null || rawVal === "") return null;
+    if (
+      rawVal === undefined ||
+      rawVal === null ||
+      rawVal === ""
+    ) {
+      return null;
+    }
 
     const numericVal = Number(rawVal) / 100;
 
-    if (!Number.isFinite(numericVal) || numericVal < 0) return null;
+    if (!Number.isFinite(numericVal) || numericVal < 0) {
+      return null;
+    }
 
     return new Intl.NumberFormat("en-IN", {
       style: "currency",
@@ -1859,29 +1964,32 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
   ]);
 
   const showRefundCard =
-    booking.status?.toLowerCase() === "cancelled" &&
+    normalizeStatus(booking.status) === "cancelled" &&
     (Boolean(refundStatus) ||
       booking.paymentStatus === "refunded" ||
       booking.refundAmount !== undefined ||
       Boolean(booking.refundId));
 
   const bookingId = booking._id || booking.id;
-  const isPendingDoctorAction = isDoctorPendingAction(booking);
-  const cancellationAllowed = canCancelBooking(booking);
 
-  const cancellationEligibility = getCancellationEligibilityInfo(
-    booking,
-    now
-  );
+  const isPendingDoctorAction =
+    isDoctorPendingAction(booking);
+
+  const cancellationAllowed =
+    canCancelBooking(booking);
+
+  const cancellationEligibility =
+    getCancellationEligibilityInfo(booking, now);
 
   return (
     <article className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:shadow-md sm:p-6">
 
-      {/* HEADER - Always visible */}
+      {/* HEADER */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Ticket size={20} className="shrink-0 text-indigo-600" />
+
             <h3 className="break-words text-lg font-bold text-gray-900">
               Token {token}
             </h3>
@@ -1912,11 +2020,12 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
         />
       </div>
 
-      {/* DOCTOR ACTION - Always visible */}
+      {/* DOCTOR ACTION */}
       {isPendingDoctorAction && (
         <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
           <div className="flex items-center gap-2">
             <AlertCircle size={18} className="shrink-0 text-amber-700" />
+
             <p className="text-sm font-bold text-amber-900">
               Action Required from Doctor
             </p>
@@ -1929,45 +2038,79 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
         </div>
       )}
 
-      {/* LIVE QUEUE - Always visible */}
+      {/* LIVE QUEUE */}
       {canShowQueue && (
         <div className="mt-5 rounded-xl border border-indigo-100 bg-indigo-50/70 p-4">
           <div className="flex items-center gap-2">
             <Users size={18} className="text-indigo-600" />
+
             <h4 className="font-semibold text-gray-900">
               Live queue information
             </h4>
           </div>
 
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+
+            {/* PEOPLE AHEAD */}
             <div className="rounded-lg bg-white p-3">
-              <p className="text-xs text-gray-500">People ahead</p>
+              <p className="text-xs text-gray-500">
+                People ahead
+              </p>
+
               <p className="mt-1 text-lg font-bold text-gray-900">
                 {peopleAhead === null ? "—" : peopleAhead}
               </p>
             </div>
 
+            {/* DOCTOR SESSION STATUS */}
             <div className="rounded-lg bg-white p-3">
-              <p className="text-xs text-gray-500">Doctor's Session</p>
-              <p
-                className={`mt-1 text-lg font-bold ${
-                  sessionInfo.started ? "text-green-700" : "text-indigo-700"
-                }`}
-              >
-                {sessionInfo.label}
+              <p className="text-xs text-gray-500">
+                Doctor's Session
               </p>
+
+              <div className="mt-1 flex items-center gap-2">
+                {sessionInfo.started ? (
+                  <CheckCircle2
+                    size={18}
+                    className="shrink-0 text-green-600"
+                  />
+                ) : (
+                  <Clock
+                    size={18}
+                    className="shrink-0 text-indigo-600"
+                  />
+                )}
+
+                <p
+                  className={`text-lg font-bold ${
+                    sessionInfo.started
+                      ? "text-green-700"
+                      : "text-indigo-700"
+                  }`}
+                >
+                  {sessionInfo.label}
+                </p>
+              </div>
             </div>
+
           </div>
         </div>
       )}
 
-      {/* BASIC DETAILS - Always visible */}
+      {/* BASIC DETAILS */}
       <div className="mt-5 grid gap-5 sm:grid-cols-2">
 
         <div className="flex items-start gap-3">
-          <CalendarDays size={18} className="mt-0.5 shrink-0 text-indigo-600" />
+          <CalendarDays
+            size={18}
+            className="mt-0.5 shrink-0 text-indigo-600"
+          />
+
           <div>
-            <p className="text-xs text-gray-500">Appointment date</p>
+            <p className="text-xs text-gray-500">
+              Appointment date
+            </p>
+
             <p className="mt-1 text-sm font-medium text-gray-800">
               {formatDate(getDateValue(booking))}
             </p>
@@ -1975,9 +2118,15 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
         </div>
 
         <div className="flex items-start gap-3">
-          <Clock size={18} className="mt-0.5 shrink-0 text-indigo-600" />
+          <Clock
+            size={18}
+            className="mt-0.5 shrink-0 text-indigo-600"
+          />
+
           <div>
-            <p className="text-xs text-gray-500">Checkup time</p>
+            <p className="text-xs text-gray-500">
+              Checkup time
+            </p>
 
             {start && (
               <p className="mt-1 text-sm font-medium text-gray-800">
@@ -1994,9 +2143,15 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
         </div>
 
         <div className="flex items-start gap-3">
-          <User size={18} className="mt-0.5 shrink-0 text-indigo-600" />
+          <User
+            size={18}
+            className="mt-0.5 shrink-0 text-indigo-600"
+          />
+
           <div>
-            <p className="text-xs text-gray-500">Patient</p>
+            <p className="text-xs text-gray-500">
+              Patient
+            </p>
 
             <p className="mt-1 break-words text-sm font-medium text-gray-800">
               {patientName}
@@ -2012,7 +2167,7 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
 
       </div>
 
-      {/* READ MORE SECTION */}
+      {/* READ MORE */}
       {expanded && (
         <div className="animate-in fade-in duration-300">
 
@@ -2021,6 +2176,7 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
             <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4">
               <div className="flex items-center gap-2">
                 <XCircle size={17} className="shrink-0 text-red-600" />
+
                 <p className="text-sm font-semibold text-red-800">
                   {getCancellationLabel(booking)}
                 </p>
@@ -2075,9 +2231,16 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
           <div className="mt-5 grid gap-5 sm:grid-cols-2">
 
             <div className="flex items-start gap-3">
-              <Clock size={18} className="mt-0.5 shrink-0 text-indigo-600" />
+              <Clock
+                size={18}
+                className="mt-0.5 shrink-0 text-indigo-600"
+              />
+
               <div>
-                <p className="text-xs text-gray-500">Booked on</p>
+                <p className="text-xs text-gray-500">
+                  Booked on
+                </p>
+
                 <p className="mt-1 text-sm font-medium text-gray-800">
                   {formatDateTime(getBookedAtValue(booking))}
                 </p>
@@ -2086,10 +2249,15 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
 
             {(clinicName || address || mapsUrl) && (
               <div className="flex items-start gap-3">
-                <MapPin size={18} className="mt-0.5 shrink-0 text-indigo-600" />
+                <MapPin
+                  size={18}
+                  className="mt-0.5 shrink-0 text-indigo-600"
+                />
 
                 <div className="min-w-0">
-                  <p className="text-xs text-gray-500">Clinic</p>
+                  <p className="text-xs text-gray-500">
+                    Clinic
+                  </p>
 
                   <p className="mt-1 break-words text-sm font-medium text-gray-800">
                     {clinicName || "Clinic"}
@@ -2122,8 +2290,12 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
                   size={18}
                   className="mt-0.5 shrink-0 text-indigo-600"
                 />
+
                 <div>
-                  <p className="text-xs text-gray-500">Queue priority</p>
+                  <p className="text-xs text-gray-500">
+                    Queue priority
+                  </p>
+
                   <p className="mt-1 text-sm font-medium capitalize text-gray-800">
                     {booking.priority}
                   </p>
@@ -2137,8 +2309,12 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
                   size={18}
                   className="mt-0.5 shrink-0 text-indigo-600"
                 />
+
                 <div>
-                  <p className="text-xs text-gray-500">Payment amount</p>
+                  <p className="text-xs text-gray-500">
+                    Payment amount
+                  </p>
+
                   <p className="mt-1 text-sm font-semibold text-gray-800">
                     {paymentAmount}
                   </p>
@@ -2162,6 +2338,7 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
                 <span className="text-xs text-gray-500">
                   Payment status:{" "}
                 </span>
+
                 <span className="text-xs font-semibold capitalize text-gray-700">
                   {booking.paymentStatus}
                 </span>
@@ -2171,7 +2348,9 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
           {/* REFUND DETAILS */}
           {showRefundCard && (
             <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
-              <p className="text-xs text-gray-500">Refund status</p>
+              <p className="text-xs text-gray-500">
+                Refund status
+              </p>
 
               <p className="mt-1 text-sm font-semibold capitalize text-gray-800">
                 {refundStatus
@@ -2260,6 +2439,7 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <XCircle size={16} />
+
                   {cancelling
                     ? "Processing..."
                     : isPendingDoctorAction
@@ -2280,7 +2460,7 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
         </div>
       )}
 
-      {/* READ MORE / SHOW LESS BUTTON */}
+      {/* READ MORE / SHOW LESS */}
       <div className="mt-5 border-t border-gray-100 pt-4">
         <button
           type="button"
@@ -2305,13 +2485,23 @@ function BookingCard({ booking, now, onCancel, cancelling, onRescheduleClick }) 
   );
 }
 
+/* ----------------------------------
+    EMPTY STATE
+---------------------------------- */
 
 function EmptyState({ title, description }) {
   return (
     <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-5 py-12 text-center">
       <Ticket size={36} className="mx-auto text-gray-400" />
-      <h3 className="mt-3 font-semibold text-gray-800">{title}</h3>
-      <p className="mt-1 text-sm text-gray-500">{description}</p>
+
+      <h3 className="mt-3 font-semibold text-gray-800">
+        {title}
+      </h3>
+
+      <p className="mt-1 text-sm text-gray-500">
+        {description}
+      </p>
+
       <Link
         href="/"
         className="mt-5 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
@@ -2323,9 +2513,19 @@ function EmptyState({ title, description }) {
   );
 }
 
+/* ----------------------------------
+    MAIN PAGE
+---------------------------------- */
+
 export default function MyBookingsPage() {
-  const { data: session, status: sessionStatus,update } = useSession();
-const user = session?.user;
+  const {
+    data: session,
+    status: sessionStatus,
+    update,
+  } = useSession();
+
+  const user = session?.user;
+
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -2335,8 +2535,10 @@ const user = session?.user;
 
   const [rescheduleBooking, setRescheduleBooking] = useState(null);
   const [rescheduling, setRescheduling] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
 
   const mountedRef = useRef(false);
+
   const userCacheKey = getBookingsCacheKey(session);
 
   const fetchBookings = useCallback(
@@ -2353,21 +2555,28 @@ const user = session?.user;
 
       try {
         setError("");
+
         let requestPromise = bookingsRequests.get(userCacheKey);
 
         if (!requestPromise) {
           const promise = fetch("/api/my-bookings", {
             method: "GET",
             cache: "no-store",
-            headers: { Accept: "application/json" },
+            headers: {
+              Accept: "application/json",
+            },
           }).then(async (response) => {
             const data = await response.json().catch(() => ({}));
+
             if (!response.ok || !data.success) {
               throw new Error(
                 data.message || "Unable to load your bookings."
               );
             }
-            return Array.isArray(data.bookings) ? data.bookings : [];
+
+            return Array.isArray(data.bookings)
+              ? data.bookings
+              : [];
           });
 
           requestPromise = promise;
@@ -2383,14 +2592,17 @@ const user = session?.user;
         }
 
         const freshBookings = await requestPromise;
+
         if (!mountedRef.current) return;
 
         setCachedBookings(userCacheKey, freshBookings);
         setBookings(freshBookings);
       } catch (err) {
         if (!mountedRef.current) return;
+
         setError(
-          err?.message || "Something went wrong while loading bookings."
+          err?.message ||
+            "Something went wrong while loading bookings."
         );
       } finally {
         if (mountedRef.current) {
@@ -2402,40 +2614,56 @@ const user = session?.user;
     [userCacheKey]
   );
 
+  /* ----------------------------------
+      RESCHEDULE
+  ---------------------------------- */
+
   const handleConfirmReschedule = async (newDate, newSlot) => {
     if (!rescheduleBooking) return;
-    const bookingId = rescheduleBooking._id || rescheduleBooking.id;
+
+    const bookingId =
+      rescheduleBooking._id || rescheduleBooking.id;
 
     try {
       setRescheduling(true);
       setError("");
 
-      const response = await fetch("/api/my-bookings/reschedule", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          bookingId: String(bookingId),
-          currentBookingId: String(bookingId),
-          newDate,
-          newSlot,
-        }),
-      });
+      const response = await fetch(
+        "/api/my-bookings/reschedule",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            bookingId: String(bookingId),
+            currentBookingId: String(bookingId),
+            newDate,
+            newSlot,
+          }),
+        }
+      );
 
       const data = await response.json().catch(() => ({}));
+
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Unable to reschedule booking.");
+        throw new Error(
+          data.message || "Unable to reschedule booking."
+        );
       }
 
       toast.success(
         "Appointment successfully rescheduled! Your booking is active again."
       );
+
       setRescheduleBooking(null);
+
       await fetchBookings(true, true);
     } catch (err) {
-      const message = err?.message || "Unable to reschedule booking.";
+      const message =
+        err?.message || "Unable to reschedule booking.";
+
       setError(message);
       toast.error(message);
     } finally {
@@ -2443,22 +2671,32 @@ const user = session?.user;
     }
   };
 
+  /* ----------------------------------
+      CANCEL BOOKING
+  ---------------------------------- */
+
   const handleCancelBooking = useCallback(
     async (booking) => {
       const bookingId = booking?._id || booking?.id;
+
       if (!bookingId) {
-        toast.error("Unable to identify this booking. Please refresh.");
+        toast.error(
+          "Unable to identify this booking. Please refresh."
+        );
         return;
       }
 
       if (cancellingBookingId) return;
 
       if (!canCancelBooking(booking)) {
-        toast.error("This booking can no longer be cancelled.");
+        toast.error(
+          "This booking can no longer be cancelled."
+        );
         return;
       }
 
       const isDoctorPending = isDoctorPendingAction(booking);
+
       let confirmed = false;
 
       if (isDoctorPending) {
@@ -2472,12 +2710,11 @@ const user = session?.user;
           setRescheduleBooking(booking);
           return;
         }
+
         confirmed = true;
       } else {
-        const cancellationEligibility = getCancellationEligibilityInfo(
-          booking,
-          Date.now()
-        );
+        const cancellationEligibility =
+          getCancellationEligibilityInfo(booking, Date.now());
 
         const refundMessage =
           cancellationEligibility.refundable === true
@@ -2499,23 +2736,29 @@ const user = session?.user;
         setCancellingBookingId(String(bookingId));
         setError("");
 
-        const response = await fetch("/api/my-bookings/cancel", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify({
-            bookingId: String(bookingId),
-            cancelledBy: isDoctorPending ? "doctor" : "patient",
-            byDoctor: isDoctorPending || booking.byDoctor,
-            cancellationReason: isDoctorPending
-              ? "Cancelled by doctor update"
-              : "Cancelled by patient",
-          }),
-        });
+        const response = await fetch(
+          "/api/my-bookings/cancel",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({
+              bookingId: String(bookingId),
+              cancelledBy: isDoctorPending
+                ? "doctor"
+                : "patient",
+              byDoctor: isDoctorPending || booking.byDoctor,
+              cancellationReason: isDoctorPending
+                ? "Cancelled by doctor update"
+                : "Cancelled by patient",
+            }),
+          }
+        );
 
         const data = await response.json().catch(() => ({}));
+
         if (!response.ok || !data.success) {
           throw new Error(
             data.message || "Unable to cancel this booking."
@@ -2527,12 +2770,15 @@ const user = session?.user;
           ...(data.booking || {}),
           status: "cancelled",
           byDoctor: isDoctorPending || booking.byDoctor,
-          cancelledBy: isDoctorPending ? "doctor" : "patient",
+          cancelledBy: isDoctorPending
+            ? "doctor"
+            : "patient",
           cancellationReason: isDoctorPending
             ? "Cancelled by doctor update"
             : "Cancelled by patient",
           cancelledAt:
-            data.booking?.cancelledAt || new Date().toISOString(),
+            data.booking?.cancelledAt ||
+            new Date().toISOString(),
           refundStatus:
             data.booking?.refundStatus ||
             data.refundStatus ||
@@ -2545,14 +2791,18 @@ const user = session?.user;
               ? updatedBooking
               : item
           );
+
           setCachedBookings(userCacheKey, updated);
+
           return updated;
         });
 
         bookingsCache.delete(userCacheKey);
 
         const refundStatus = String(
-          data.booking?.refundStatus || data.refundStatus || ""
+          data.booking?.refundStatus ||
+            data.refundStatus ||
+            ""
         ).toLowerCase();
 
         if (
@@ -2566,7 +2816,9 @@ const user = session?.user;
           toast.success(
             "Booking cancelled successfully. Your refund is completed."
           );
-        } else if (["failed", "rejected"].includes(refundStatus)) {
+        } else if (
+          ["failed", "rejected"].includes(refundStatus)
+        ) {
           toast.error(
             "Booking cancelled, but the refund could not be completed. Please check your refund status."
           );
@@ -2584,7 +2836,9 @@ const user = session?.user;
 
         await fetchBookings(true, true);
       } catch (err) {
-        const message = err?.message || "Unable to cancel this booking.";
+        const message =
+          err?.message || "Unable to cancel this booking.";
+
         setError(message);
         toast.error(message);
       } finally {
@@ -2594,8 +2848,13 @@ const user = session?.user;
     [cancellingBookingId, fetchBookings, userCacheKey]
   );
 
+  /* ----------------------------------
+      EFFECTS
+  ---------------------------------- */
+
   useEffect(() => {
     mountedRef.current = true;
+
     return () => {
       mountedRef.current = false;
     };
@@ -2612,16 +2871,27 @@ const user = session?.user;
     }
 
     const cached = getCachedBookings(userCacheKey);
+
     if (cached !== null) {
       setBookings(cached);
       setLoading(false);
     }
 
     fetchBookings(false, cached !== null);
-  }, [session, sessionStatus, userCacheKey, fetchBookings]);
+  }, [
+    session,
+    sessionStatus,
+    userCacheKey,
+    fetchBookings,
+  ]);
 
   useEffect(() => {
-    if (sessionStatus !== "authenticated" || !session) return;
+    if (
+      sessionStatus !== "authenticated" ||
+      !session
+    ) {
+      return;
+    }
 
     const interval = setInterval(() => {
       setNow(Date.now());
@@ -2639,13 +2909,23 @@ const user = session?.user;
     return () => clearInterval(interval);
   }, []);
 
-  const sortedBookings = useMemo(() => sortBookings(bookings), [bookings]);
+  /* ----------------------------------
+      BOOKING FILTERS & PAGINATION
+  ---------------------------------- */
+
+  const sortedBookings = useMemo(
+    () => sortBookings(bookings),
+    [bookings]
+  );
 
   const todayKey = getTodayDateKey();
 
   const upcomingBookings = useMemo(() => {
     return sortedBookings.filter((booking) => {
-      const dateKey = getIndiaDateKey(getDateValue(booking));
+      const dateKey = getIndiaDateKey(
+        getDateValue(booking)
+      );
+
       const status = normalizeStatus(booking.status);
 
       return (
@@ -2659,23 +2939,55 @@ const user = session?.user;
 
   const pastBookings = useMemo(() => {
     return sortedBookings.filter((booking) => {
-      const dateKey = getIndiaDateKey(getDateValue(booking));
+      const dateKey = getIndiaDateKey(
+        getDateValue(booking)
+      );
 
       if (isHistoryStatus(booking.status)) return true;
       if (!dateKey) return true;
 
-      return dateKey < todayKey || shouldMarkCompleted(booking);
+      return (
+        dateKey < todayKey ||
+        shouldMarkCompleted(booking)
+      );
     });
   }, [sortedBookings, todayKey]);
 
-  if (sessionStatus === "loading" || loading) {
+  const totalHistoryPages = Math.max(
+    1,
+    Math.ceil(pastBookings.length / HISTORY_PAGE_SIZE)
+  );
+
+  const currentHistoryPage = Math.min(historyPage, totalHistoryPages);
+
+  const paginatedPastBookings = useMemo(() => {
+    const startIndex = (currentHistoryPage - 1) * HISTORY_PAGE_SIZE;
+    return pastBookings.slice(startIndex, startIndex + HISTORY_PAGE_SIZE);
+  }, [pastBookings, currentHistoryPage]);
+
+  useEffect(() => {
+    if (historyPage > totalHistoryPages) {
+      setHistoryPage(totalHistoryPages);
+    }
+  }, [historyPage, totalHistoryPages]);
+
+  /* ----------------------------------
+      LOADING
+  ---------------------------------- */
+
+  if (
+    sessionStatus === "loading" ||
+    loading
+  ) {
     return (
       <>
         <Header showBack={true} />
+
         <main className="min-h-screen bg-gray-50 px-4 py-12">
           <div className="mx-auto max-w-5xl animate-pulse">
             <div className="h-8 w-56 rounded bg-gray-200" />
             <div className="mt-3 h-4 w-80 max-w-full rounded bg-gray-200" />
+
             <div className="mt-8 space-y-4">
               <div className="h-44 rounded-2xl bg-gray-200" />
               <div className="h-44 rounded-2xl bg-gray-200" />
@@ -2686,19 +2998,27 @@ const user = session?.user;
     );
   }
 
+  /* ----------------------------------
+      LOGIN REQUIRED
+  ---------------------------------- */
+
   if (!session) {
     return (
       <>
         <Header showBack={true} />
+
         <main className="flex min-h-[70vh] items-center justify-center bg-gray-50 px-4">
           <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm">
             <Ticket size={42} className="mx-auto text-indigo-600" />
+
             <h1 className="mt-4 text-2xl font-bold text-gray-900">
               Login required
             </h1>
+
             <p className="mt-2 text-gray-500">
               Please log in to view your bookings.
             </p>
+
             <Link
               href="/login"
               className="mt-6 inline-flex rounded-xl bg-indigo-600 px-6 py-3 font-semibold text-white transition hover:bg-indigo-700"
@@ -2711,58 +3031,71 @@ const user = session?.user;
     );
   }
 
+  /* ----------------------------------
+      MAIN UI
+  ---------------------------------- */
+
   return (
     <>
       <Header showBack={true} />
 
-      <main className="min-h-screen bg-gray-50 px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-5xl">
-  <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-    {/* Page Heading */}
-    <div>
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-        My Bookings
-      </h1>
-      <p className="mt-2 text-sm text-slate-500 sm:text-base">
-        View and track your appointments in one place.
-      </p>
-    </div>
+      <main className="min-h-screen bg-gray-50 px-4 py-8 pt-26 sm:px-6 sm:pt-39 lg:px-8">
+        <div className="mx-auto max-w-5xl">
 
-    {/* Actions */}
-    <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
-      <div className="w-full sm:w-auto">
-        <EnableNotifications
-          webPushEnabled={user?.webPushEnabled === true}
-          expoPushEnabled={user?.expoPushEnabled === true}
-          updateSession={update}
-        />
-      </div>
+          {/* PAGE HEADER */}
+          <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
 
-      <button
-        type="button"
-        onClick={() => fetchBookings(true)}
-        disabled={refreshing}
-        className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 sm:text-sm text-[15px] font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-      >
-        <RefreshCw
-          size={16}
-          className={refreshing ? "animate-spin" : ""}
-        />
-        {refreshing ? "Refreshing..." : "Refresh"}
-      </button>
-    </div>
- 
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+                My Bookings
+              </h1>
+
+              <p className="mt-2 text-sm text-slate-500 sm:text-base">
+                View and track your appointments in one place.
+              </p>
+            </div>
+
+      {/* ACTIONS */}
+<div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center sm:flex-nowrap">
+  <div className="w-full sm:w-auto sm:shrink-0">
+    <EnableNotifications
+      compact
+      webPushEnabled={user?.webPushEnabled === true}
+      expoPushEnabled={user?.expoPushEnabled === true}
+      updateSession={update}
+    />
+  </div>
+
+  <button
+    type="button"
+    onClick={() => fetchBookings(true)}
+    disabled={refreshing}
+    className="inline-flex min-h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[9px] font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:shrink-0 sm:text-xs"
+  >
+    <RefreshCw
+      size={13}
+      className={refreshing ? "animate-spin" : ""}
+    />
+    {refreshing ? "Refreshing..." : "Refresh"}
+  </button>
+</div>
           </div>
 
+          {/* ERROR */}
           {error && (
             <div
               role="alert"
               className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
             >
               <div className="flex items-start gap-2">
-                <AlertCircle size={18} className="mt-0.5 shrink-0" />
+                <AlertCircle
+                  size={18}
+                  className="mt-0.5 shrink-0"
+                />
+
                 <div>
                   <p>{error}</p>
+
                   <button
                     type="button"
                     onClick={() => fetchBookings()}
@@ -2776,17 +3109,20 @@ const user = session?.user;
             </div>
           )}
 
+          {/* EMPTY BOOKINGS MESSAGE */}
           {!error && bookings.length === 0 && (
             <div className="mb-8 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-800">
               You do not have any bookings yet.
             </div>
           )}
 
+          {/* UPCOMING BOOKINGS */}
           <section className="mb-10">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">
                 Upcoming bookings
               </h2>
+
               <span className="rounded-full bg-indigo-100 px-3 py-1 text-sm font-semibold text-indigo-700">
                 {upcomingBookings.length}
               </span>
@@ -2807,7 +3143,9 @@ const user = session?.user;
                       booking={booking}
                       now={now}
                       onCancel={handleCancelBooking}
-                      onRescheduleClick={(b) => setRescheduleBooking(b)}
+                      onRescheduleClick={(b) =>
+                        setRescheduleBooking(b)
+                      }
                       cancelling={
                         cancellingBookingId ===
                         String(booking._id || booking.id)
@@ -2824,40 +3162,102 @@ const user = session?.user;
             )}
           </section>
 
+          {/* BOOKING HISTORY */}
           <section className="mb-10">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">
                 Booking history
               </h2>
+
               <span className="rounded-full bg-gray-200 px-3 py-1 text-sm font-semibold text-gray-700">
                 {pastBookings.length}
               </span>
             </div>
 
             {pastBookings.length > 0 ? (
-              <div className="space-y-4">
-                {pastBookings.map((booking, index) => {
-                  const id =
-                    booking._id ||
-                    booking.id ||
-                    booking.bookingReference ||
-                    index;
+              <>
+                <div className="space-y-4">
+                  {paginatedPastBookings.map((booking, index) => {
+                    const id =
+                      booking._id ||
+                      booking.id ||
+                      booking.bookingReference ||
+                      index;
 
-                  return (
-                    <BookingCard
-                      key={id}
-                      booking={booking}
-                      now={now}
-                      onCancel={handleCancelBooking}
-                      onRescheduleClick={(b) => setRescheduleBooking(b)}
-                      cancelling={
-                        cancellingBookingId ===
-                        String(booking._id || booking.id)
-                      }
-                    />
-                  );
-                })}
-              </div>
+                    return (
+                      <BookingCard
+                        key={id}
+                        booking={booking}
+                        now={now}
+                        onCancel={handleCancelBooking}
+                        onRescheduleClick={(b) =>
+                          setRescheduleBooking(b)
+                        }
+                        cancelling={
+                          cancellingBookingId ===
+                          String(booking._id || booking.id)
+                        }
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* PAGINATION CONTROLS */}
+                {totalHistoryPages > 1 && (
+                  <div className="mt-6 flex flex-col items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-4 py-3 sm:flex-row">
+                    <p className="text-xs font-medium text-gray-500">
+                      Showing{" "}
+                      <span className="font-semibold text-gray-800">
+                        {(currentHistoryPage - 1) * HISTORY_PAGE_SIZE + 1}
+                      </span>
+                      –
+                      <span className="font-semibold text-gray-800">
+                        {Math.min(
+                          currentHistoryPage * HISTORY_PAGE_SIZE,
+                          pastBookings.length
+                        )}
+                      </span>{" "}
+                      of{" "}
+                      <span className="font-semibold text-gray-800">
+                        {pastBookings.length}
+                      </span>{" "}
+                      bookings
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHistoryPage((p) => Math.max(1, p - 1))
+                        }
+                        disabled={currentHistoryPage === 1}
+                        className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <ChevronLeft size={14} />
+                        Prev
+                      </button>
+
+                      <span className="px-2 text-xs font-semibold text-gray-700">
+                        Page {currentHistoryPage} of {totalHistoryPages}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHistoryPage((p) =>
+                            Math.min(totalHistoryPages, p + 1)
+                          )
+                        }
+                        disabled={currentHistoryPage === totalHistoryPages}
+                        className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Next
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <EmptyState
                 title="No booking history"
@@ -2868,6 +3268,7 @@ const user = session?.user;
         </div>
       </main>
 
+      {/* RESCHEDULE MODAL */}
       {rescheduleBooking && (
         <RescheduleModal
           booking={rescheduleBooking}

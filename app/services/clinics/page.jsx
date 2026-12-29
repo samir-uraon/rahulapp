@@ -1252,7 +1252,7 @@ const doctorsWithStatus = doctors.map((doctor) => {
   }
 
   return (
-    <main className="min-h-screen bg-gray-50">
+    <main className="min-h-screen bg-gray-50 pt-26 sm:pt-30">
       <Header showBack={true} />
 
       <section className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8">

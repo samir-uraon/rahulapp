@@ -2,24 +2,42 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  MapPin,
-  Navigation,
-  X,
-  Search,
-  Loader2,
-} from "lucide-react";
+import dynamic from "next/dynamic";
+import { MapPin, X, Map as MapIcon, Loader2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useSession } from "next-auth/react";
+
+const LocationMapModal = dynamic(
+  () => import("./LocationMapModal"),
+  { ssr: false }
+);
 
 const STORAGE_KEY = "Zeriy-location";
 const LEGACY_STORAGE_KEY = "queueease-location";
 
-const ALLOWED_LOCATION_TYPES = ["current", "search", "manual"];
+const ALLOWED_LOCATION_TYPES = [
+  "current",
+  "search",
+  "manual",
+];
+
+const DEFAULT_LOCATION = {
+  type: "manual",
+  name: "Jhargram",
+  address: "Jhargram, West Bengal, India",
+  latitude: 22.4534,
+  longitude: 86.9977,
+  city: "Jhargram",
+  state: "West Bengal",
+  pinCode: "",
+};
 
 function normalizeLocationType(type) {
   if (type === "gps") return "current";
-  return ALLOWED_LOCATION_TYPES.includes(type) ? type : "search";
+
+  return ALLOWED_LOCATION_TYPES.includes(type)
+    ? type
+    : "search";
 }
 
 function getCachedLocation() {
@@ -63,12 +81,16 @@ function getCachedLocation() {
 
 function validCoordinates(latitude, longitude) {
   return (
-    Number.isFinite(latitude) &&
-    Number.isFinite(longitude) &&
-    latitude >= -90 &&
-    latitude <= 90 &&
-    longitude >= -180 &&
-    longitude <= 180
+    latitude !== null &&
+    longitude !== null &&
+    latitude !== undefined &&
+    longitude !== undefined &&
+    Number.isFinite(Number(latitude)) &&
+    Number.isFinite(Number(longitude)) &&
+    Number(latitude) >= -90 &&
+    Number(latitude) <= 90 &&
+    Number(longitude) >= -180 &&
+    Number(longitude) <= 180
   );
 }
 
@@ -79,24 +101,22 @@ export default function LocationPicker({
 }) {
   const { data: session, status, update } = useSession();
 
-  const userRole = String(session?.user?.role || "").toLowerCase();
+  const userRole = String(
+    session?.user?.role || ""
+  ).toLowerCase();
 
   const isAuthenticated =
-    status === "authenticated" && userRole === "user";
+    status === "authenticated" &&
+    userRole === "user";
 
-  const [location, setLocation] = useState("");
-  const [originalLocation, setOriginalLocation] = useState("");
-  const [suggestions, setSuggestions] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [searching, setSearching] = useState(false);
+  const [previousLocation, setPreviousLocation] =
+    useState(null);
+
   const [saving, setSaving] = useState(false);
-  const [selectedLocation, setSelectedLocation] = useState(null);
+  const [showMap, setShowMap] = useState(false);
 
-  const searchRequestRef = useRef(0);
   const mountedRef = useRef(false);
   const savingRef = useRef(false);
-  const gpsRequestRef = useRef(false);
-  const nativeLocationRequestRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -122,9 +142,8 @@ export default function LocationPicker({
 
           if (cancelled) return;
 
-          setLocation(cached?.address || "");
-          setOriginalLocation(cached?.address || "");
-          setSelectedLocation(null);
+          setPreviousLocation(cached);
+          setShowMap(false);
           return;
         }
 
@@ -141,9 +160,8 @@ export default function LocationPicker({
 
           if (cancelled) return;
 
-          setLocation(cached?.address || "");
-          setOriginalLocation(cached?.address || "");
-          setSelectedLocation(null);
+          setPreviousLocation(cached);
+          setShowMap(false);
           return;
         }
 
@@ -174,7 +192,14 @@ export default function LocationPicker({
           pinCode: user.pinCode || "",
         };
 
-        if (saved.address) {
+        const hasSavedData =
+          Boolean(saved.address) ||
+          validCoordinates(
+            saved.latitude,
+            saved.longitude
+          );
+
+        if (hasSavedData) {
           localStorage.setItem(
             STORAGE_KEY,
             JSON.stringify(saved)
@@ -182,26 +207,21 @@ export default function LocationPicker({
 
           localStorage.removeItem(LEGACY_STORAGE_KEY);
 
-          setLocation(saved.address);
-          setOriginalLocation(saved.address);
+          setPreviousLocation(saved);
         } else {
-          const cached = getCachedLocation();
-
-          setLocation(cached?.address || "");
-          setOriginalLocation(cached?.address || "");
+          setPreviousLocation(getCachedLocation());
         }
 
-        setSelectedLocation(null);
+        setShowMap(false);
       } catch (error) {
         if (cancelled) return;
 
-        console.error("LOAD_PROFILE_LOCATION_ERROR:", error);
+        console.error(
+          "LOAD_PROFILE_LOCATION_ERROR:",
+          error
+        );
 
-        const cached = getCachedLocation();
-
-        setLocation(cached?.address || "");
-        setOriginalLocation(cached?.address || "");
-        setSelectedLocation(null);
+        setPreviousLocation(getCachedLocation());
       }
     }
 
@@ -231,89 +251,12 @@ export default function LocationPicker({
         pinCode: data.pinCode || "",
       });
     } catch (error) {
-      console.error("SESSION_LOCATION_UPDATE_ERROR:", error);
-    }
-  };
-
-  // =====================================================
-  // SEARCH LOCATIONS
-  // =====================================================
-
-  const searchLocation = async (query) => {
-    const requestId = ++searchRequestRef.current;
-
-    try {
-      setSearching(true);
-
-      const response = await fetch(
-        `/api/location/search?q=${encodeURIComponent(query)}`,
-        { cache: "no-store" }
+      console.error(
+        "SESSION_LOCATION_UPDATE_ERROR:",
+        error
       );
-
-      if (!response.ok) {
-        throw new Error("Location search failed");
-      }
-
-      const data = await response.json();
-      const results = Array.isArray(data) ? data : [];
-
-      if (
-        mountedRef.current &&
-        requestId === searchRequestRef.current
-      ) {
-        setSuggestions(results);
-      }
-
-      return results;
-    } catch (error) {
-      console.error("LOCATION_SEARCH_ERROR:", error);
-
-      if (
-        mountedRef.current &&
-        requestId === searchRequestRef.current
-      ) {
-        setSuggestions([]);
-      }
-
-      return [];
-    } finally {
-      if (
-        mountedRef.current &&
-        requestId === searchRequestRef.current
-      ) {
-        setSearching(false);
-      }
     }
   };
-
-  // =====================================================
-  // DEBOUNCED SEARCH
-  // =====================================================
-
-  useEffect(() => {
-    if (!open) return;
-
-    const query = location.trim();
-
-    if (!query) {
-      setSuggestions([]);
-      setSelectedLocation(null);
-      return;
-    }
-
-    if (selectedLocation) return;
-
-    if (query === originalLocation.trim()) {
-      setSuggestions([]);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      searchLocation(query);
-    }, 450);
-
-    return () => clearTimeout(timer);
-  }, [location, originalLocation, selectedLocation, open]);
 
   // =====================================================
   // SAVE LOCATION
@@ -331,11 +274,9 @@ export default function LocationPicker({
     setSaving(true);
 
     try {
-      const locationType = normalizeLocationType(data.type);
-
-      if (!ALLOWED_LOCATION_TYPES.includes(locationType)) {
-        throw new Error("Invalid location type.");
-      }
+      const locationType = normalizeLocationType(
+        data.type
+      );
 
       const latitude =
         data.latitude != null && data.latitude !== ""
@@ -347,27 +288,10 @@ export default function LocationPicker({
           ? Number(data.longitude)
           : null;
 
-      const hasCoordinates =
-        latitude !== null &&
-        longitude !== null &&
-        validCoordinates(latitude, longitude);
-
-      // Current/GPS location must have valid coordinates.
-      if (locationType === "current" && !hasCoordinates) {
-        throw new Error(
-          "Invalid GPS coordinates. Please try detecting your location again."
-        );
-      }
-
-      // Reject partial or invalid coordinates.
-      if (
-        (latitude !== null || longitude !== null) &&
-        !hasCoordinates
-      ) {
-        throw new Error(
-          "Invalid location coordinates. Please select the location again."
-        );
-      }
+      const hasCoordinates = validCoordinates(
+        latitude,
+        longitude
+      );
 
       const locationData = {
         type: locationType,
@@ -384,7 +308,7 @@ export default function LocationPicker({
           : {}),
       };
 
-      // Guest user: save in localStorage.
+      // Guest: localStorage only
       if (!isAuthenticated) {
         localStorage.setItem(
           STORAGE_KEY,
@@ -393,18 +317,18 @@ export default function LocationPicker({
 
         localStorage.removeItem(LEGACY_STORAGE_KEY);
 
-        setLocation(locationData.address);
-        setOriginalLocation(locationData.address);
-        setSuggestions([]);
-        setSelectedLocation(null);
+        setPreviousLocation(locationData);
+        setShowMap(false);
 
         onLocationSelected?.(locationData);
         onClose?.();
 
+        toast.success("Location saved successfully.");
+
         return true;
       }
 
-      // Authenticated user: save in MongoDB.
+      // Authenticated user: MongoDB
       const payload = {
         address: locationData.address,
         locationName: locationData.name,
@@ -420,8 +344,6 @@ export default function LocationPicker({
         pinCode: locationData.pinCode,
       };
 
-      console.log("ZERIY LOCATION SAVE PAYLOAD:", payload);
-
       const response = await fetch("/api/profile", {
         method: "PUT",
         headers: {
@@ -431,23 +353,18 @@ export default function LocationPicker({
         body: JSON.stringify(payload),
       });
 
-      const result = await response.json().catch(() => ({}));
+      const result = await response
+        .json()
+        .catch(() => ({}));
 
       if (!response.ok) {
-        console.error("PROFILE LOCATION SAVE FAILED:", {
-          status: response.status,
-          response: result,
-          payload,
-        });
-
         throw new Error(
           result.message ||
-          result.error ||
-          `Failed to save location (${response.status})`
+            result.error ||
+            `Failed to save location (${response.status})`
         );
       }
 
-      // Cache only after server confirms success.
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify(locationData)
@@ -455,15 +372,15 @@ export default function LocationPicker({
 
       localStorage.removeItem(LEGACY_STORAGE_KEY);
 
-      setLocation(locationData.address);
-      setOriginalLocation(locationData.address);
-      setSuggestions([]);
-      setSelectedLocation(null);
+      setPreviousLocation(locationData);
+      setShowMap(false);
 
       await updateSessionLocation(locationData);
 
       onLocationSelected?.(locationData);
       onClose?.();
+
+      toast.success("Location saved successfully.");
 
       return true;
     } catch (error) {
@@ -497,14 +414,11 @@ export default function LocationPicker({
         }
       );
 
-      const result = await response.json().catch(() => ({}));
+      const result = await response
+        .json()
+        .catch(() => ({}));
 
       if (!response.ok) {
-        console.error("REVERSE GEOCODING API FAILED:", {
-          status: response.status,
-          result,
-        });
-
         throw new Error(
           result.message || "Reverse geocoding failed"
         );
@@ -522,7 +436,7 @@ export default function LocationPicker({
           address.county ||
           "",
         state: address.state || "",
-        pincode: address.postcode || "",
+        pinCode: address.postcode || "",
         country: address.country || "",
         latitude: Number(latitude),
         longitude: Number(longitude),
@@ -533,569 +447,179 @@ export default function LocationPicker({
     }
   }
 
-  // =====================================================
-  // EXPO NATIVE LOCATION BRIDGE
-  // =====================================================
-
-  const requestNativeMobileLocation = () => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.ReactNativeWebView?.postMessage !== "function"
-    ) {
-      return Promise.resolve({ available: false });
-    }
-
-    const requestId =
-      `${Date.now()}-${++nativeLocationRequestRef.current}`;
-
-    return new Promise((resolve) => {
-      let timeoutId;
-
-      const cleanup = () => {
-        window.removeEventListener(
-          "zeriy:native-location",
-          handleLocation
-        );
-
-        window.clearTimeout(timeoutId);
-      };
-
-      const handleLocation = (event) => {
-        const result = event.detail;
-
-        if (result?.requestId !== requestId) return;
-
-        cleanup();
-
-        resolve({
-          available: true,
-          result,
-        });
-      };
-
-      window.addEventListener(
-        "zeriy:native-location",
-        handleLocation
-      );
-
-      timeoutId = window.setTimeout(() => {
-        cleanup();
-
-        resolve({
-          available: true,
-          result: {
-            success: false,
-            error:
-              "Mobile location request timed out. Please try again.",
-          },
-        });
-      }, 25000);
-
-      try {
-        window.ReactNativeWebView.postMessage(
-          JSON.stringify({
-            type: "ZERIY_GET_CURRENT_LOCATION",
-            requestId,
-          })
-        );
-      } catch (error) {
-        cleanup();
-
-        resolve({
-          available: true,
-          result: {
-            success: false,
-            error: "Unable to communicate with the mobile app.",
-          },
-        });
-      }
-    });
-  };
-
-  // =====================================================
-  // GET CURRENT LOCATION
-  // =====================================================
-
-  const getCurrentLocation = async () => {
-    if (gpsRequestRef.current || savingRef.current) return;
-
-    gpsRequestRef.current = true;
-    setLoading(true);
-    setSuggestions([]);
-    setSelectedLocation(null);
-
-    try {
-      let coords;
-
-      // First try Expo native GPS.
-      const nativeResponse =
-        await requestNativeMobileLocation();
-
-      if (nativeResponse.available) {
-        const result = nativeResponse.result;
-
-        if (!result?.success) {
-          throw new Error(
-            result?.error || "Unable to get mobile location."
-          );
-        }
-
-        const latitude = Number(result.latitude);
-        const longitude = Number(result.longitude);
-
-        if (!validCoordinates(latitude, longitude)) {
-          throw new Error(
-            "The mobile app returned invalid GPS coordinates."
-          );
-        }
-
-        coords = {
-          latitude,
-          longitude,
-          accuracy:
-            result.accuracy != null
-              ? Number(result.accuracy)
-              : null,
-        };
-      } else {
-        // Browser GPS for normal website usage.
-        if (!navigator.geolocation) {
-          throw new Error(
-            "Geolocation is not supported by this browser."
-          );
-        }
-
-        coords = await new Promise((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(
-            (position) => {
-              resolve({
-                latitude: Number(position.coords.latitude),
-                longitude: Number(position.coords.longitude),
-                accuracy: position.coords.accuracy ?? null,
-              });
-            },
-            (error) => {
-              if (error.code === error.PERMISSION_DENIED) {
-                reject(
-                  new Error(
-                    "Location permission denied. Allow location access."
-                  )
-                );
-              } else if (
-                error.code === error.POSITION_UNAVAILABLE
-              ) {
-                reject(
-                  new Error(
-                    "Unable to detect your location. Check GPS settings."
-                  )
-                );
-              } else if (error.code === error.TIMEOUT) {
-                reject(
-                  new Error(
-                    "Location request timed out. Please try again."
-                  )
-                );
-              } else {
-                reject(
-                  new Error(
-                    "Unable to get your current location."
-                  )
-                );
-              }
-            },
-            {
-              enableHighAccuracy: true,
-              timeout: 20000,
-              maximumAge: 0,
-            }
-          );
-        });
-      }
-
-      const { latitude, longitude, accuracy } = coords;
-
-      if (!validCoordinates(latitude, longitude)) {
-        throw new Error("Invalid GPS coordinates.");
-      }
-
-      console.log("ZERIY GPS COORDINATES:", {
-        latitude,
-        longitude,
-        accuracy,
-      });
-
-      const addressData = await reverseGeocode(
-        latitude,
-        longitude
-      );
-
-      // IMPORTANT: GPS is stored as "current", not "gps".
-      const locationData = {
-        type: "current",
-        name: addressData?.city || "Current location",
-        address:
-          addressData?.address ||
-          `Current location (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`,
-        latitude,
-        longitude,
-        city: addressData?.city || "",
-        state: addressData?.state || "",
-        pinCode: addressData?.pincode || "",
-        accuracy,
-      };
-
-      console.log("ZERIY FINAL GPS LOCATION:", locationData);
-
-      const saved = await saveLocation(locationData);
-
-      if (saved) {
-        toast.success(
-          "Current location detected and saved successfully."
-        );
-      }
-    } catch (error) {
-      console.error("CURRENT_LOCATION_ERROR:", error);
-
-      toast.error(
-        error.message ||
-        "Unable to get or save your current location."
-      );
-    } finally {
-      gpsRequestRef.current = false;
-
-      if (mountedRef.current) {
-        setLoading(false);
-      }
-    }
-  };
-
-  // =====================================================
-  // SELECT SEARCH SUGGESTION
-  // =====================================================
-
-  const selectSuggestion = (item) => {
-    const latitude =
-      item.latitude != null ? Number(item.latitude) : null;
-
-    const longitude =
-      item.longitude != null ? Number(item.longitude) : null;
-
-    const hasCoordinates =
-      latitude !== null &&
-      longitude !== null &&
-      validCoordinates(latitude, longitude);
-
-    const selected = {
-      type: "search",
-      placeId: item.placeId || null,
-      name: item.name || "",
-      address: item.address || item.name || "",
-      latitude: hasCoordinates ? latitude : null,
-      longitude: hasCoordinates ? longitude : null,
-      city: item.city || "",
-      state: item.state || "",
-      pinCode: item.pinCode || item.postcode || "",
-    };
-
-    setSelectedLocation(selected);
-    setLocation(selected.address);
-    setSuggestions([]);
-  };
-
-  // =====================================================
-  // CONTINUE
-  // =====================================================
-
-  const handleContinue = async () => {
-    if (!selectedLocation || savingRef.current) return;
-
-    const saved = await saveLocation(selectedLocation);
-
-    if (saved) {
-      toast.success("Location saved successfully.");
-    }
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-
-    const value = location.trim();
-
-    if (!value) {
-      toast.error("Please enter a location.");
-      return;
-    }
-
-    if (selectedLocation) {
-      await handleContinue();
-      return;
-    }
-
-    if (value === originalLocation.trim()) {
-      setSuggestions([]);
-      onClose?.();
-      return;
-    }
-
-    if (searching || savingRef.current) return;
-
-    const results = await searchLocation(value);
-
-    if (results.length > 0) {
-      selectSuggestion(results[0]);
-      return;
-    }
-
-    setSelectedLocation({
-      type: "manual",
-      name: value,
-      address: value,
-      latitude: null,
-      longitude: null,
-      city: "",
-      state: "",
-      pinCode: "",
-    });
-  };
-
-  const handleKeyDown = (event) => {
-    if (event.key !== "Enter") return;
-
-    event.preventDefault();
-
-    if (suggestions.length > 0) {
-      selectSuggestion(suggestions[0]);
-      return;
-    }
-
-    handleSubmit(event);
-  };
-
-  const clearLocation = () => {
-    searchRequestRef.current += 1;
-    setLocation("");
-    setSuggestions([]);
-    setSelectedLocation(null);
-    setSearching(false);
-  };
-
   if (!open) return null;
 
-  const locationChanged =
-    location.trim() !== originalLocation.trim();
+  // =====================================================
+  // MAP INITIAL LOCATION
+  // =====================================================
+
+  const hasAddress = Boolean(
+    previousLocation?.address?.trim()
+  );
+
+  const hasCoords = validCoordinates(
+    previousLocation?.latitude,
+    previousLocation?.longitude
+  );
+
+  const mapInitialLocation = hasCoords
+    ? previousLocation
+    : DEFAULT_LOCATION;
+
+  // =====================================================
+  // UI
+  // =====================================================
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4">
-      <div className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl">
+    <>
+      <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4">
+        <div className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl">
 
-        {/* Header */}
-        <div className="shrink-0 border-b border-gray-100 bg-white px-4 py-4 sm:px-6">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50">
-                <MapPin size={19} className="text-indigo-600" />
-              </div>
+          {/* HEADER */}
+          <div className="shrink-0 border-b border-gray-100 bg-white px-4 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-3">
 
-              <div className="min-w-0">
-                <h2 className="truncate text-lg font-bold text-gray-900 sm:text-xl">
-                  Choose your location
-                </h2>
-
-                <p className="text-xs text-gray-500 sm:text-sm">
-                  Find services near you
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              aria-label="Close location picker"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
-            >
-              <X size={20} />
-            </button>
-          </div>
-        </div>
-
-        {/* Scrollable content */}
-        <div className="location-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
-
-          {/* Current location */}
-          <div className="px-4 pt-4 sm:px-6 sm:pt-5">
-            <button
-              type="button"
-              onClick={getCurrentLocation}
-              disabled={loading || saving}
-              className="flex w-full items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-3 text-left transition hover:bg-indigo-100 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:gap-4 sm:p-4"
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white sm:h-11 sm:w-11">
-                {loading ? (
-                  <Loader2
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50">
+                  <MapPin
                     size={19}
-                    className="animate-spin"
+                    className="text-indigo-600"
                   />
-                ) : (
-                  <Navigation size={19} />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-gray-900 sm:text-base">
-                  {loading
-                    ? "Detecting your location..."
-                    : "Use current location"}
-                </p>
-
-                <p className="mt-1 text-[11px] leading-4 text-gray-500 sm:text-xs">
-                  Allow location access on your phone or browser
-                </p>
-              </div>
-            </button>
-
-            <div className="my-4 flex items-center gap-3 sm:my-5">
-              <div className="h-px flex-1 bg-gray-200" />
-
-              <span className="text-[11px] font-medium text-gray-400">
-                OR
-              </span>
-
-              <div className="h-px flex-1 bg-gray-200" />
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="sticky top-0 z-40 border-b border-gray-100 bg-white px-4 pb-3 pt-1 shadow-sm sm:px-6">
-            <form onSubmit={handleSubmit}>
-              <label className="mb-2 block text-sm font-semibold text-gray-700">
-                Search location
-              </label>
-
-              <div className="relative">
-                <div
-                  className={`flex items-center rounded-xl border bg-white px-3 transition ${
-                    selectedLocation
-                      ? "border-emerald-300 ring-2 ring-emerald-50"
-                      : "border-gray-300 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100"
-                  }`}
-                >
-                  {searching ? (
-                    <Loader2
-                      size={18}
-                      className="shrink-0 animate-spin text-indigo-500"
-                    />
-                  ) : (
-                    <Search
-                      size={18}
-                      className="shrink-0 text-gray-400"
-                    />
-                  )}
-
-                  <input
-                    type="text"
-                    value={location}
-                    onChange={(event) => {
-                      setLocation(event.target.value);
-                      setSelectedLocation(null);
-                    }}
-                    onKeyDown={handleKeyDown}
-                    placeholder="Area, street or city"
-                    className="min-w-0 flex-1 bg-transparent px-3 py-3 text-sm text-gray-900 outline-none placeholder:text-gray-400"
-                    autoComplete="off"
-                    enterKeyHint="search"
-                  />
-
-                  {location && (
-                    <button
-                      type="button"
-                      onClick={clearLocation}
-                      aria-label="Clear location"
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100"
-                    >
-                      <X size={16} />
-                    </button>
-                  )}
                 </div>
 
-                {suggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full z-[60] mt-2 max-h-[40vh] overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-2xl">
-                    {suggestions.map((item, index) => (
-                      <button
-                        key={
-                          item.placeId ||
-                          `${item.name}-${index}`
-                        }
-                        type="button"
-                        onClick={() => selectSuggestion(item)}
-                        className="flex w-full items-start gap-3 border-b border-gray-100 px-3 py-3 text-left last:border-b-0 hover:bg-gray-50 active:bg-gray-100 sm:px-4"
-                      >
-                        <MapPin
-                          size={18}
-                          className="mt-0.5 shrink-0 text-indigo-500"
-                        />
+                <div className="min-w-0">
+                  <h2 className="truncate text-lg font-bold text-gray-900 sm:text-xl">
+                    Your location
+                  </h2>
 
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-gray-900">
-                            {item.name}
+                  <p className="text-xs text-gray-500 sm:text-sm">
+                    View or select your location on the map
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={saving}
+                aria-label="Close location picker"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
+              >
+                <X size={20} />
+              </button>
+
+            </div>
+          </div>
+
+          {/* BODY */}
+          <div className="overflow-y-auto px-4 py-4 sm:px-6">
+            <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+
+              {hasAddress || hasCoords ? (
+                <>
+                  <p className="text-sm font-semibold text-gray-800">
+                    {previousLocation?.name || "Saved Location"}
+                  </p>
+
+                  {hasAddress ? (
+                    <p className="mt-1 text-xs leading-5 text-gray-500">
+                      {previousLocation.address}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-gray-400">
+                      Address is not available for this location.
+                    </p>
+                  )}
+
+                  {hasCoords ? (
+                    <div className="mt-3 rounded-xl bg-gray-50 p-3">
+                      <p className="mb-2 text-xs font-semibold text-gray-700">
+                        Coordinates
+                      </p>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <p className="text-[10px] text-gray-400">
+                            Latitude
                           </p>
 
-                          <p className="mt-1 line-clamp-2 text-xs leading-4 text-gray-500">
-                            {item.address}
+                          <p className="text-xs font-medium text-gray-800">
+                            {Number(
+                              previousLocation.latitude
+                            ).toFixed(6)}
                           </p>
                         </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
 
-              {selectedLocation && (
-                <div className="mt-2 flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-xs text-emerald-700">
-                  <MapPin size={15} className="mt-0.5 shrink-0" />
+                        <div>
+                          <p className="text-[10px] text-gray-400">
+                            Longitude
+                          </p>
 
-                  <span>
-                    Location selected. Tap Continue to save it.
-                  </span>
-                </div>
+                          <p className="text-xs font-medium text-gray-800">
+                            {Number(
+                              previousLocation.longitude
+                            ).toFixed(6)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs text-gray-400">
+                      Coordinates are not available yet. Use the map to pin your exact location.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  No location saved yet. Tap View Map to choose your location.
+                </p>
               )}
 
-              {locationChanged &&
-                location.trim() &&
-                !searching && (
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-gray-900 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
-                  >
-                    {saving && (
-                      <Loader2
-                        size={16}
-                        className="animate-spin"
-                      />
-                    )}
-
-                    {saving ? "Saving..." : "Continue"}
-                  </button>
+              <button
+                type="button"
+                onClick={() => setShowMap(true)}
+                disabled={saving}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {saving ? (
+                  <>
+                    <Loader2
+                      size={17}
+                      className="animate-spin"
+                    />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <MapIcon size={17} />
+                    View Map
+                  </>
                 )}
-            </form>
+              </button>
+
+            </div>
           </div>
 
-          <div className="h-40 px-4 py-6 sm:px-6">
-            <p className="text-center text-xs leading-5 text-gray-400">
-              Search for your area, street, locality or city
-              to find nearby services.
+          {/* FOOTER */}
+          <div className="shrink-0 border-t border-gray-100 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
+            <p className="text-center text-[11px] leading-4 text-gray-400 sm:text-xs sm:leading-5">
+              Your location helps us show nearby services.
             </p>
           </div>
-        </div>
 
-        {/* Footer */}
-        <div className="shrink-0 border-t border-gray-100 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
-          <p className="text-center text-[11px] leading-4 text-gray-400 sm:text-xs sm:leading-5">
-            Your location helps us show nearby services.
-          </p>
         </div>
       </div>
-    </div>
+
+      {/* FULL-SCREEN MAP MODAL */}
+      <LocationMapModal
+        open={showMap}
+        onClose={() => setShowMap(false)}
+        initialLocation={mapInitialLocation}
+        reverseGeocode={reverseGeocode}
+        onConfirm={async (data) => {
+          await saveLocation(data);
+        }}
+      />
+    </>
   );
 }

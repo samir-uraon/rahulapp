@@ -2,6 +2,7 @@
 import "./globals.css";
 import { Toaster } from "react-hot-toast";
 import Providers from "./Providers";
+import GoUpButton from "@/components/GoUpButton";
  
 
 export const metadata = {

@@ -25,12 +25,18 @@ const STEPS = {
 
 export default function ForgotPassword() {
   const [step, setStep] = useState(STEPS.IDENTIFIER);
+
   const [identifier, setIdentifier] = useState("");
+  const [deliveryMethod, setDeliveryMethod] = useState("email");
+
   const [otp, setOtp] = useState("");
   const [resetToken, setResetToken] = useState("");
+
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+
   const [showPassword, setShowPassword] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
 
@@ -39,14 +45,32 @@ export default function ForgotPassword() {
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
     trimmedIdentifier
   );
+
   const isMobile = /^[6-9]\d{9}$/.test(trimmedIdentifier);
-  const isIdentifierValid = isEmail || isMobile;
+
+  const isIdentifierValid =
+    deliveryMethod === "email" ? isEmail : isMobile;
 
   const passwordValid =
     newPassword.length >= 8 &&
     newPassword.length <= 128 &&
     /[A-Za-z]/.test(newPassword) &&
     /\d/.test(newPassword);
+
+  // ==========================================
+  // CHANGE DELIVERY METHOD
+  // ==========================================
+
+  function changeDeliveryMethod(method) {
+    if (loading || resending) return;
+
+    setDeliveryMethod(method);
+    setIdentifier("");
+  }
+
+  // ==========================================
+  // API REQUEST
+  // ==========================================
 
   async function postJSON(url, body) {
     const response = await fetch(url, {
@@ -71,29 +95,50 @@ export default function ForgotPassword() {
     return data;
   }
 
+  // ==========================================
+  // REQUEST OTP
+  // ==========================================
+
   async function handleRequestOTP(event) {
     event.preventDefault();
 
+    if (loading) return;
+
     if (!isIdentifierValid) {
-      toast.error("Enter a valid email or 10-digit mobile number.");
+      toast.error(
+        deliveryMethod === "sms"
+          ? "Enter a valid Indian mobile number."
+          : "Enter a valid email address."
+      );
       return;
     }
 
     setLoading(true);
 
     try {
-      await postJSON("/api/forgot-password", {
+      const data = await postJSON("/api/forgot-password", {
         identifier: trimmedIdentifier,
+        deliveryMethod,
       });
+
+      if (data.retryAfterSeconds) {
+        toast.error(
+          `Please wait ${data.retryAfterSeconds} seconds before requesting another OTP.`
+        );
+        return;
+      }
 
       setOtp("");
       setResetToken("");
       setNewPassword("");
       setConfirmPassword("");
+
       setStep(STEPS.OTP);
 
       toast.success(
-        "If your verified account matches, an OTP will be sent to your email."
+        deliveryMethod === "sms"
+          ? "If a verified account matches, an SMS OTP will be sent."
+          : "If a verified account matches, an email OTP will be sent."
       );
     } catch (error) {
       toast.error(error.message);
@@ -102,8 +147,14 @@ export default function ForgotPassword() {
     }
   }
 
+  // ==========================================
+  // VERIFY OTP
+  // ==========================================
+
   async function handleVerifyOTP(event) {
     event.preventDefault();
+
+    if (loading) return;
 
     if (!/^\d{6}$/.test(otp)) {
       toast.error("Enter the 6-digit OTP.");
@@ -117,18 +168,18 @@ export default function ForgotPassword() {
         "/api/forgot-password/verify-otp",
         {
           identifier: trimmedIdentifier,
+          deliveryMethod,
           otp,
         }
       );
 
-      // The verification API returns a separate reset token.
       if (
         !data.success ||
         typeof data.resetToken !== "string" ||
         !/^[a-f0-9]{64}$/i.test(data.resetToken)
       ) {
         throw new Error(
-          "OTP verification did not return a valid reset token. Please try again."
+          "OTP verification failed. Please request a new OTP."
         );
       }
 
@@ -144,11 +195,19 @@ export default function ForgotPassword() {
     }
   }
 
+  // ==========================================
+  // RESET PASSWORD
+  // ==========================================
+
   async function handleResetPassword(event) {
     event.preventDefault();
 
+    if (loading) return;
+
     if (!resetToken) {
-      toast.error("Your reset session is missing. Please verify a new OTP.");
+      toast.error(
+        "Your reset session is missing. Please verify a new OTP."
+      );
       setStep(STEPS.IDENTIFIER);
       return;
     }
@@ -170,6 +229,7 @@ export default function ForgotPassword() {
     try {
       await postJSON("/api/forgot-password/reset", {
         identifier: trimmedIdentifier,
+        deliveryMethod,
         resetToken,
         newPassword,
       });
@@ -178,6 +238,7 @@ export default function ForgotPassword() {
       setOtp("");
       setNewPassword("");
       setConfirmPassword("");
+
       setStep(STEPS.SUCCESS);
 
       toast.success("Password reset successfully!");
@@ -188,31 +249,48 @@ export default function ForgotPassword() {
     }
   }
 
+  // ==========================================
+  // RESEND OTP
+  // ==========================================
+
   async function handleResendOTP() {
     if (!isIdentifierValid || resending || loading) return;
 
     setResending(true);
 
     try {
-      await postJSON("/api/forgot-password", {
+      const data = await postJSON("/api/forgot-password", {
         identifier: trimmedIdentifier,
+        deliveryMethod,
       });
 
-      // A new OTP invalidates the previous verification/reset session.
+      if (data.retryAfterSeconds) {
+        toast.error(
+          `Please wait ${data.retryAfterSeconds} seconds before requesting another OTP.`
+        );
+        return;
+      }
+
       setOtp("");
       setResetToken("");
       setNewPassword("");
       setConfirmPassword("");
 
-      toast.success(
-        "If your verified account matches, a new OTP will be sent when permitted."
-      );
+    toast.success(
+  deliveryMethod === "sms"
+    ? "SMS OTP sent successfully."
+    : "Email OTP sent successfully."
+);
     } catch (error) {
       toast.error(error.message);
     } finally {
       setResending(false);
     }
   }
+
+  // ==========================================
+  // BACK BUTTON
+  // ==========================================
 
   function goBack() {
     if (loading || resending) return;
@@ -222,7 +300,6 @@ export default function ForgotPassword() {
       setOtp("");
       setResetToken("");
     } else if (step === STEPS.PASSWORD) {
-      // Keep the verified token so the user can return to password entry.
       setStep(STEPS.OTP);
       setOtp("");
       setNewPassword("");
@@ -237,9 +314,7 @@ export default function ForgotPassword() {
       ? 1
       : step === STEPS.OTP
         ? 2
-        : step === STEPS.PASSWORD
-          ? 3
-          : 3;
+        : 3;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-6 sm:px-6 sm:py-10">
@@ -255,6 +330,8 @@ export default function ForgotPassword() {
         </button>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:rounded-3xl sm:p-8">
+          {/* HEADER */}
+
           <div className="mb-7 text-center">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
               {step === STEPS.SUCCESS ? (
@@ -277,15 +354,20 @@ export default function ForgotPassword() {
 
             <p className="mt-2 text-sm leading-6 text-slate-500">
               {step === STEPS.IDENTIFIER &&
-                "Enter your registered email or mobile number to receive a verification code."}
+                "Choose how you want to receive your verification code."}
+
               {step === STEPS.OTP &&
-                `Enter the 6-digit code sent to ${trimmedIdentifier}.`}
+                `If a verified account matches, a verification code will be sent to your ${deliveryMethod === "sms" ? "mobile number" : "email address"}. Check ${trimmedIdentifier}.`}
+
               {step === STEPS.PASSWORD &&
                 "Choose a strong password for your Zeriy account."}
+
               {step === STEPS.SUCCESS &&
                 "Your password has been changed successfully. You can now sign in."}
             </p>
           </div>
+
+          {/* PROGRESS */}
 
           {step !== STEPS.SUCCESS && (
             <div className="mb-7 flex items-center gap-2">
@@ -302,54 +384,133 @@ export default function ForgotPassword() {
             </div>
           )}
 
+          {/* STEP 1 */}
+
           {step === STEPS.IDENTIFIER && (
             <form onSubmit={handleRequestOTP} className="space-y-5">
-              <label className="block">
-                <span className="mb-2 block text-sm font-bold text-slate-700">
-                  Email or Mobile Number
+              <div>
+                <span className="mb-3 block text-sm font-bold text-slate-700">
+                  Choose OTP delivery method
                 </span>
 
-                <span className="relative block">
-                  {isEmail ? (
-                    <Mail
-                      size={18}
-                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                  ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => changeDeliveryMethod("sms")}
+                    disabled={loading}
+                    aria-pressed={deliveryMethod === "sms"}
+                    className={`flex items-center justify-center gap-2 rounded-xl border p-3.5 text-sm font-bold transition ${
+                      deliveryMethod === "sms"
+                        ? "border-indigo-500 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-100"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300"
+                    }`}
+                  >
+                    <Smartphone size={19} />
+                    SMS OTP
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => changeDeliveryMethod("email")}
+                    disabled={loading}
+                    aria-pressed={deliveryMethod === "email"}
+                    className={`flex items-center justify-center gap-2 rounded-xl border p-3.5 text-sm font-bold transition ${
+                      deliveryMethod === "email"
+                        ? "border-indigo-500 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-100"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300"
+                    }`}
+                  >
+                    <Mail size={19} />
+                    Email OTP
+                  </button>
+                </div>
+              </div>
+
+              {deliveryMethod === "sms" ? (
+                <label className="block">
+                  <span className="mb-2 block text-sm font-bold text-slate-700">
+                    Registered Mobile Number
+                  </span>
+
+                  <span className="relative block">
                     <Smartphone
                       size={18}
                       className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
                     />
-                  )}
 
-                  <input
-                    type="text"
-                    name="identifier"
-                    value={identifier}
-                    onChange={(event) =>
-                      setIdentifier(event.target.value)
-                    }
-                    placeholder="Email or 10-digit mobile number"
-                    autoComplete="username"
-                    maxLength={100}
-                    required
-                    aria-invalid={
-                      identifier.length > 0 && !isIdentifierValid
-                    }
-                    className={`w-full rounded-xl border bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-900 outline-none transition focus:bg-white focus:ring-4 ${
-                      identifier.length > 0 && !isIdentifierValid
-                        ? "border-rose-300 focus:border-rose-400 focus:ring-rose-100"
-                        : "border-slate-200 focus:border-indigo-400 focus:ring-indigo-100"
-                    }`}
-                  />
-                </span>
-
-                {identifier.length > 0 && !isIdentifierValid && (
-                  <span className="mt-2 block text-xs text-rose-600">
-                    Enter a valid email address or Indian mobile number.
+                    <input
+                      type="tel"
+                      name="mobile"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      value={identifier}
+                      onChange={(event) =>
+                        setIdentifier(
+                          event.target.value.replace(/\D/g, "").slice(0, 10)
+                        )
+                      }
+                      placeholder="Enter 10-digit mobile number"
+                      maxLength={10}
+                      required
+                      aria-invalid={
+                        identifier.length > 0 && !isMobile
+                      }
+                      className={`w-full rounded-xl border bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-900 outline-none transition focus:bg-white focus:ring-4 ${
+                        identifier.length > 0 && !isMobile
+                          ? "border-rose-300 focus:border-rose-400 focus:ring-rose-100"
+                          : "border-slate-200 focus:border-indigo-400 focus:ring-indigo-100"
+                      }`}
+                    />
                   </span>
-                )}
-              </label>
+
+                  {identifier.length > 0 && !isMobile && (
+                    <span className="mt-2 block text-xs text-rose-600">
+                      Enter a valid 10-digit Indian mobile number starting with 6–9.
+                    </span>
+                  )}
+                </label>
+              ) : (
+                <label className="block">
+                  <span className="mb-2 block text-sm font-bold text-slate-700">
+                    Registered Email Address
+                  </span>
+
+                  <span className="relative block">
+                    <Mail
+                      size={18}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+
+                    <input
+                      type="email"
+                      name="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      value={identifier}
+                      onChange={(event) =>
+                        setIdentifier(event.target.value.slice(0, 100))
+                      }
+                      placeholder="Enter registered email address"
+                      maxLength={100}
+                      required
+                      aria-invalid={
+                        identifier.length > 0 && !isEmail
+                      }
+                      className={`w-full rounded-xl border bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-900 outline-none transition focus:bg-white focus:ring-4 ${
+                        identifier.length > 0 && !isEmail
+                          ? "border-rose-300 focus:border-rose-400 focus:ring-rose-100"
+                          : "border-slate-200 focus:border-indigo-400 focus:ring-indigo-100"
+                      }`}
+                    />
+                  </span>
+
+                  {identifier.length > 0 && !isEmail && (
+                    <span className="mt-2 block text-xs text-rose-600">
+                      Enter a valid email address.
+                    </span>
+                  )}
+                </label>
+              )}
 
               <button
                 type="submit"
@@ -363,13 +524,15 @@ export default function ForgotPassword() {
                   </>
                 ) : (
                   <>
-                    Send OTP
+                    Send {deliveryMethod === "sms" ? "SMS" : "Email"} OTP
                     <ArrowRight size={17} />
                   </>
                 )}
               </button>
             </form>
           )}
+
+          {/* STEP 2 */}
 
           {step === STEPS.OTP && (
             <form onSubmit={handleVerifyOTP} className="space-y-5">
@@ -428,6 +591,8 @@ export default function ForgotPassword() {
               </div>
             </form>
           )}
+
+          {/* STEP 3 */}
 
           {step === STEPS.PASSWORD && (
             <form onSubmit={handleResetPassword} className="space-y-4">
@@ -525,6 +690,8 @@ export default function ForgotPassword() {
             </form>
           )}
 
+          {/* STEP 4 */}
+
           {step === STEPS.SUCCESS && (
             <div className="space-y-4">
               <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4 text-center">
@@ -532,6 +699,7 @@ export default function ForgotPassword() {
                   size={28}
                   className="mx-auto text-emerald-600"
                 />
+
                 <p className="mt-2 text-sm font-semibold text-emerald-800">
                   Password updated successfully
                 </p>
@@ -549,6 +717,8 @@ export default function ForgotPassword() {
               </button>
             </div>
           )}
+
+          {/* FOOTER */}
 
           {step !== STEPS.SUCCESS && (
             <div className="mt-6 border-t border-slate-100 pt-5 text-center">

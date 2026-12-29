@@ -4,9 +4,27 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 
 import clientPromise from "@/lib/mongodb";
-import  transporter from "@/lib/mailer";
+import transporter from "@/lib/mailer";
 
 const OTP_EXPIRY_MINUTES = 15;
+
+// ==========================================
+// HELPERS
+// ==========================================
+
+function normalizeEmail(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function normalizePhone(value) {
+  let phone = String(value || "").replace(/\D/g, "");
+
+  if (phone.startsWith("91") && phone.length === 12) {
+    phone = phone.slice(2);
+  }
+
+  return /^[6-9]\d{9}$/.test(phone) ? phone : "";
+}
 
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => {
@@ -26,17 +44,83 @@ function generateOTP() {
   return crypto.randomInt(100000, 1000000).toString();
 }
 
+// ==========================================
+// SECUREOTP SMS
+// ==========================================
+
+async function sendSecureOtp(phone, otp) {
+  const apiKey = process.env.SECUREOTP_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("SecureOTP API key is missing.");
+  }
+
+  const params = new URLSearchParams({
+    API: apiKey,
+    PHONE: phone,
+    OTP: otp,
+    APP: "Zeriy",
+  });
+
+  const response = await fetch(
+    `https://api.secureotp.cc/?${params.toString()}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+
+  const responseText = await response.text();
+
+  let result;
+
+  try {
+    result = JSON.parse(responseText);
+  } catch {
+    result = { message: responseText };
+  }
+
+  const status = String(result?.status || "").toUpperCase();
+
+  if (
+    !response.ok ||
+    result?.success === false ||
+    ["FAILED", "FAILURE", "ERROR"].includes(status)
+  ) {
+    throw new Error(
+      result?.message || "SecureOTP failed to send the OTP."
+    );
+  }
+
+  return result;
+}
+
+// ==========================================
+// EMAIL OTP
+// ==========================================
+
 async function sendOTPEmail({ email, name, otp }) {
+  if (!email) {
+    throw new Error("Email address is missing.");
+  }
+
   const safeName = escapeHtml(name);
   const safeOTP = escapeHtml(otp);
 
   await transporter.sendMail({
-    from: process.env.EMAIL_USER,
+    from: process.env.EMAIL_USER
+      ? `Zeriy <${process.env.EMAIL_USER}>`
+      : undefined,
+
     to: email,
+
     subject: "Verify your ZERIY account",
-    text: `Hello ${name}, your ZERIY verification OTP is ${otp}. It expires in 15 minutes.`,
+
+    text: `Hello ${name}, your ZERIY verification OTP is ${otp}. It expires in ${OTP_EXPIRY_MINUTES} minutes.`,
+
     html: `
       <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:30px;border:1px solid #e5e7eb;border-radius:12px;">
+
         <h2 style="color:#4f46e5;">Welcome to ZERIY!</h2>
 
         <p>Hello ${safeName},</p>
@@ -51,7 +135,10 @@ async function sendOTPEmail({ email, name, otp }) {
           </h1>
         </div>
 
-        <p>This OTP expires in <strong>15 minutes</strong>.</p>
+        <p>
+          This OTP expires in
+          <strong>${OTP_EXPIRY_MINUTES} minutes</strong>.
+        </p>
 
         <p style="color:#64748b;font-size:13px;">
           If you did not request this verification, you can ignore this email.
@@ -60,28 +147,74 @@ async function sendOTPEmail({ email, name, otp }) {
         <hr style="border:none;border-top:1px solid #e5e7eb;margin:25px 0;" />
 
         <p style="color:#64748b;font-size:12px;">
-          ZERIY – Made Simpler & Much Faster
+          ZERIY – Made Simpler &amp; Much Faster
         </p>
+
       </div>
     `,
   });
 }
 
+// ==========================================
+// SEND OTP USING SELECTED METHOD
+// ==========================================
+
+async function sendSignupOTP({
+  deliveryMethod,
+  email,
+  phone,
+  name,
+  otp,
+}) {
+  if (deliveryMethod === "sms") {
+    return await sendSecureOtp(phone, otp);
+  }
+
+  if (deliveryMethod === "email") {
+    return await sendOTPEmail({
+      email,
+      name,
+      otp,
+    });
+  }
+
+  throw new Error("Invalid OTP delivery method.");
+}
+
+// ==========================================
+// POST - SIGNUP
+// ==========================================
+
 export async function POST(request) {
+  let createdUserId = null;
+
   try {
     const body = await request.json();
 
-    let { name, email, phone, password } = body;
+    let {
+      name,
+      email,
+      phone,
+      password,
+      deliveryMethod,
+    } = body || {};
 
-    // Normalize inputs
+    // ==========================================
+    // NORMALIZE INPUTS
+    // ==========================================
+
     name = String(name || "").trim();
-    email = String(email || "").trim().toLowerCase();
-    phone = String(phone || "").trim();
+    email = normalizeEmail(email);
+    phone = normalizePhone(phone);
     password = String(password || "");
 
-    // -----------------------------
+    deliveryMethod = String(deliveryMethod || "")
+      .trim()
+      .toLowerCase();
+
+    // ==========================================
     // VALIDATION
-    // -----------------------------
+    // ==========================================
 
     if (!name || !email || !phone || !password) {
       return NextResponse.json(
@@ -93,10 +226,17 @@ export async function POST(request) {
       );
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const phoneRegex = /^[6-9]\d{9}$/;
+    if (!["sms", "email"].includes(deliveryMethod)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Please select SMS or Email OTP delivery.",
+        },
+        { status: 400 }
+      );
+    }
 
-    if (!emailRegex.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json(
         {
           success: false,
@@ -106,7 +246,7 @@ export async function POST(request) {
       );
     }
 
-    if (!phoneRegex.test(phone)) {
+    if (!phone) {
       return NextResponse.json(
         {
           success: false,
@@ -126,17 +266,18 @@ export async function POST(request) {
       );
     }
 
-    // -----------------------------
+    // ==========================================
     // DATABASE CONNECTION
-    // -----------------------------
+    // ==========================================
 
     const client = await clientPromise;
     const db = client.db("rahul");
+
     const users = db.collection("users");
 
-    // -----------------------------
+    // ==========================================
     // INDEXES
-    // -----------------------------
+    // ==========================================
 
     await users.createIndex(
       { email: 1 },
@@ -148,18 +289,17 @@ export async function POST(request) {
       { unique: true }
     );
 
-    // Automatically delete expired unverified accounts.
-   await users.createIndex(
-  { deleteAt: 1 },
-  {
-    name: "deleteAt_1",
-    expireAfterSeconds: 0,
-  }
-);
+    await users.createIndex(
+      { deleteAt: 1 },
+      {
+        name: "deleteAt_1",
+        expireAfterSeconds: 0,
+      }
+    );
 
-    // -----------------------------
+    // ==========================================
     // CHECK EXISTING ACCOUNT
-    // -----------------------------
+    // ==========================================
 
     const existingUser = await users.findOne({
       $or: [
@@ -167,6 +307,10 @@ export async function POST(request) {
         { phone },
       ],
     });
+
+    // ==========================================
+    // EXISTING USER FOUND
+    // ==========================================
 
     if (existingUser) {
       // Already verified account
@@ -181,63 +325,93 @@ export async function POST(request) {
         );
       }
 
+      // Make sure both submitted details belong
+      // to the same unverified account.
+      const existingEmail = normalizeEmail(existingUser.email);
+      const existingPhone = normalizePhone(existingUser.phone);
+
+      if (
+        existingEmail !== email ||
+        existingPhone !== phone
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "This email or mobile number is already associated with another account.",
+          },
+          { status: 409 }
+        );
+      }
+
       const now = new Date();
 
-      // Check whether the existing OTP is still valid.
       const otpStillValid =
         existingUser.otpExpiresAt &&
         new Date(existingUser.otpExpiresAt) > now;
 
       if (otpStillValid) {
-        // -----------------------------
-        // RESEND OTP FOR EXISTING USER
-        // -----------------------------
+        // ==========================================
+        // RESEND OTP TO SELECTED METHOD
+        // ==========================================
 
         const otp = generateOTP();
         const hashedOTP = await bcrypt.hash(otp, 10);
+        const hashedPassword = await bcrypt.hash(password, 12);
 
         const otpExpiresAt = new Date(
           Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000
         );
 
-        const deleteAt = otpExpiresAt;
-
-        const oldOTP = existingUser.otp;
-        const oldOTPExpiresAt = existingUser.otpExpiresAt;
-        const oldDeleteAt = existingUser.deleteAt;
+        const oldValues = {
+          otp: existingUser.otp,
+          otpExpiresAt: existingUser.otpExpiresAt,
+          deleteAt: existingUser.deleteAt,
+          deliveryMethod: existingUser.deliveryMethod,
+          password: existingUser.password,
+          name: existingUser.name,
+        };
 
         await users.updateOne(
-          { _id: existingUser._id },
+          {
+            _id: existingUser._id,
+            isVerified: false,
+          },
           {
             $set: {
+              name,
+              password: hashedPassword,
               otp: hashedOTP,
               otpExpiresAt,
-              deleteAt,
+              deleteAt: otpExpiresAt,
+              deliveryMethod,
             },
           }
         );
 
         try {
-          // Send to the email already stored in the account.
-          await sendOTPEmail({
-            email: existingUser.email,
-            name: existingUser.name,
+          await sendSignupOTP({
+            deliveryMethod,
+            email,
+            phone,
+            name,
             otp,
           });
-        } catch (emailError) {
-          // Restore the previous OTP if email sending fails.
+        } catch (deliveryError) {
+          // Restore previous OTP and account values
+          // if delivery fails.
+
           await users.updateOne(
-            { _id: existingUser._id },
             {
-              $set: {
-                otp: oldOTP,
-                otpExpiresAt: oldOTPExpiresAt,
-                deleteAt: oldDeleteAt,
-              },
+              _id: existingUser._id,
+              isVerified: false,
+            },
+            {
+              $set: oldValues,
             }
           );
 
-          throw emailError;
+          throw deliveryError;
         }
 
         return NextResponse.json(
@@ -245,17 +419,20 @@ export async function POST(request) {
             success: true,
             requiresVerification: true,
             userId: existingUser._id.toString(),
+            deliveryMethod,
             message:
-              "Your account is awaiting verification. A new OTP has been sent to your registered email.",
+              deliveryMethod === "sms"
+                ? "A new verification OTP has been sent to your mobile number."
+                : "A new verification OTP has been sent to your email address.",
+            expiresInSeconds: OTP_EXPIRY_MINUTES * 60,
           },
           { status: 200 }
         );
       }
 
-      // -----------------------------
-      // OTP EXPIRED
-      // DELETE OLD UNVERIFIED ACCOUNT
-      // -----------------------------
+      // ==========================================
+      // EXPIRED OTP - DELETE OLD UNVERIFIED ACCOUNT
+      // ==========================================
 
       await users.deleteOne({
         _id: existingUser._id,
@@ -263,21 +440,20 @@ export async function POST(request) {
       });
     }
 
-    // -----------------------------
+    // ==========================================
     // CREATE NEW ACCOUNT
-    // -----------------------------
+    // ==========================================
 
     const hashedPassword = await bcrypt.hash(password, 12);
 
     const otp = generateOTP();
     const hashedOTP = await bcrypt.hash(otp, 10);
 
-    // Both expire after exactly 15 minutes.
-    const otpExpiresAt = new Date(
-      Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000
-    );
+    const now = new Date();
 
-    const deleteAt = otpExpiresAt;
+    const otpExpiresAt = new Date(
+      now.getTime() + OTP_EXPIRY_MINUTES * 60 * 1000
+    );
 
     const newUser = {
       name,
@@ -285,49 +461,102 @@ export async function POST(request) {
       phone,
       password: hashedPassword,
 
+      role: "user",
+
       isVerified: false,
 
       otp: hashedOTP,
       otpExpiresAt,
-      deleteAt,
-  role:"user",
-      createdAt: new Date(),
+      deleteAt: otpExpiresAt,
+
+      deliveryMethod,
+
+      createdAt: now,
     };
 
     const result = await users.insertOne(newUser);
 
-    // -----------------------------
-    // SEND OTP EMAIL
-    // -----------------------------
+    createdUserId = result.insertedId;
+
+    // ==========================================
+    // SEND OTP USING SELECTED METHOD
+    // ==========================================
 
     try {
-      await sendOTPEmail({
+      await sendSignupOTP({
+        deliveryMethod,
         email,
+        phone,
         name,
         otp,
       });
-    } catch (emailError) {
-      // Remove account if the initial OTP email fails.
+    } catch (deliveryError) {
+      console.error(
+        `${deliveryMethod.toUpperCase()} signup OTP delivery failed:`,
+        deliveryError
+      );
+
+      // Remove newly created account if delivery fails.
       await users.deleteOne({
         _id: result.insertedId,
         isVerified: false,
       });
 
-      throw emailError;
+      createdUserId = null;
+
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            deliveryMethod === "sms"
+              ? "Unable to send SMS OTP. Please try again later."
+              : "Unable to send email OTP. Please try again later.",
+        },
+        { status: 500 }
+      );
     }
+
+    createdUserId = null;
+
+    // ==========================================
+    // SUCCESS
+    // ==========================================
 
     return NextResponse.json(
       {
         success: true,
         requiresVerification: true,
         userId: result.insertedId.toString(),
+        deliveryMethod,
         message:
-          "Registration successful. Please verify your email using the OTP sent to you.",
+          deliveryMethod === "sms"
+            ? "Registration successful. SMS OTP sent successfully."
+            : "Registration successful. Email OTP sent successfully.",
+        expiresInSeconds: OTP_EXPIRY_MINUTES * 60,
       },
       { status: 201 }
     );
+
   } catch (error) {
     console.error("Signup API error:", error);
+
+    // ==========================================
+    // CLEANUP
+    // ==========================================
+
+    if (createdUserId) {
+      try {
+        const client = await clientPromise;
+        const db = client.db("rahul");
+
+        await db.collection("users").deleteOne({
+          _id: createdUserId,
+          isVerified: false,
+        });
+      } catch (cleanupError) {
+        console.error("Signup cleanup error:", cleanupError);
+      }
+    }
 
     if (error?.code === 11000) {
       return NextResponse.json(
@@ -343,7 +572,8 @@ export async function POST(request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Something went wrong. Please try again later.",
+        message:
+          "Something went wrong. Please try again later.",
       },
       { status: 500 }
     );

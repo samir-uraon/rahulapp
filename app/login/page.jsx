@@ -280,7 +280,7 @@ export default function Login() {
             </div>
 
             {/* Forgot Password */}
-            <div className="-mt-6 flex justify-end">
+            <div className="-mt-5 flex justify-end">
               <button
                 type="button"
                 onClick={() => router.push("/forgot-password")}
