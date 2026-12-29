@@ -51,7 +51,7 @@ export default function Header({ showBack = false, onBack }) {
   // AVATAR
   const avatar = (
     <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 via-indigo-500 to-blue-500 p-[2px] shadow-md shadow-indigo-500/20 transition-all duration-300 group-hover:scale-105 group-hover:shadow-lg group-hover:shadow-indigo-500/30">
-      <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-white text-sm font-bold text-indigo-600">
+      <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-white text-md sm:text-xl font-bold text-indigo-600">
         {avatarImage ? (
           <img
             src={avatarImage}
@@ -68,7 +68,7 @@ export default function Header({ showBack = false, onBack }) {
 
   return (
     <header
-      className={`fixed left-1/2 top-3 z-50 w-[calc(100%-20px)] max-w-7xl -translate-x-1/2 rounded-2xl border border-white/70 bg-white/85 shadow-[0_8px_35px_rgba(79,70,229,0.12)] backdrop-blur-2xl transition-all duration-300 ease-in-out sm:top-4 sm:w-[calc(100%-40px)] ${
+      className={`fixed left-1/2 top-2 z-50 w-[calc(100%-20px)] max-w-7xl -translate-x-1/2 rounded-2xl border border-white/70 bg-white/85 shadow-[0_8px_35px_rgba(79,70,229,0.12)] backdrop-blur-2xl transition-all duration-300 ease-in-out sm:top-4 sm:w-[calc(100%-40px)] ${
         visible
           ? "translate-y-3 opacity-100"
           : "-translate-y-[150%] pointer-events-none opacity-0"

@@ -15,7 +15,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 const DB_NAME = "rahul";
 const COLLECTION_NAME = "users";
 
-const MAX_IMAGE_SIZE = 2 * 1024 * 1024;
+const MAX_IMAGE_SIZE = 3 * 1024 * 1024;
 
 const ALLOWED_LOCATION_TYPES = [
   "current",

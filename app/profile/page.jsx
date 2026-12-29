@@ -30,7 +30,7 @@ import LocationPicker from "@/components/LocationPicker";
 import LoadingScreen from "@/components/LoadingScreen";
 import EnableNotifications from "@/components/EnableNotifications";
 
-const MAX_IMAGE_SIZE = 2 * 1024 * 1024;
+const MAX_IMAGE_SIZE = 3 * 1024 * 1024;
 
 const EMPTY_PROFILE = {
   name: "",
@@ -236,7 +236,7 @@ export default function ProfilePage() {
     }
 
     if (file.size === 0 || file.size > MAX_IMAGE_SIZE) {
-      toast.error("Photo must be 2 MB or smaller.");
+      toast.error("Photo must be 3 MB or smaller.");
 
       e.target.value = "";
       return;
