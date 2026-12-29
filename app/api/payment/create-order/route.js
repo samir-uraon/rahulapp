@@ -30,19 +30,35 @@ const normalizeEmail = (value) =>
 
 const normalizeId = (value) => {
   if (value === undefined || value === null) return "";
+
   if (typeof value === "object") {
-    if (typeof value.toHexString === "function") return value.toHexString();
-    if (typeof value.$oid === "string") return value.$oid;
-    return normalizeId(value._id ?? value.id ?? value.teamMemberId ?? value.employeeId);
+    if (typeof value.toHexString === "function") {
+      return value.toHexString();
+    }
+
+    if (typeof value.$oid === "string") {
+      return value.$oid;
+    }
+
+    return normalizeId(
+      value._id ??
+        value.id ??
+        value.teamMemberId ??
+        value.employeeId
+    );
   }
+
   return String(value).trim();
 };
 
-function getBusinessIds(business) {
+function getOwnerIds(owner) {
   return [
-    normalizeId(business?.id),
-    normalizeId(business?._id),
-  ].filter(Boolean);
+    ...new Set(
+      [owner?._id, owner?.ownerId, owner?.id]
+        .map(normalizeId)
+        .filter(Boolean)
+    ),
+  ];
 }
 
 function getProviderName(provider) {
@@ -55,12 +71,19 @@ function getProviderName(provider) {
   );
 }
 
-function getBusinessName(business) {
+function getOwnerName(owner) {
+  return owner?.ownerName || "";
+}
+
+function getBusinessName(owner) {
+  return owner?.businessName || owner?.name || "";
+}
+
+function getOwnerAddress(owner) {
   return (
-    business?.name ||
-    business?.clinicName ||
-    business?.storeName ||
-    business?.businessName ||
+    owner?.address ||
+    owner?.fullAddress ||
+    owner?.location?.address ||
     ""
   );
 }
@@ -69,6 +92,7 @@ function isValidDateString(value) {
   if (typeof value !== "string") return false;
 
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
   if (!match) return false;
 
   const year = Number(match[1]);
@@ -101,7 +125,9 @@ function dateStringInIndia(date = new Date()) {
 
 function addDaysToDateString(dateString, days) {
   const [year, month, day] = dateString.split("-").map(Number);
+
   const date = new Date(Date.UTC(year, month - 1, day));
+
   date.setUTCDate(date.getUTCDate() + days);
 
   return [
@@ -140,7 +166,9 @@ function normalizeTime(value) {
 
   if (period) {
     if (hour < 1 || hour > 12) return null;
+
     if (period === "AM" && hour === 12) hour = 0;
+
     if (period === "PM" && hour !== 12) hour += 12;
   } else if (hour > 23) {
     return null;
@@ -163,18 +191,22 @@ function indiaMinutesNow() {
   return getPart("hour") * 60 + getPart("minute");
 }
 
-function getAssignedBusinessIds(account) {
+function getAssignedOwnerIds(account) {
   const ids = [
     account.clinicId,
     account.storeId,
+    account.ownerId,
     account.businessId,
     account.assignedClinicId,
     account.assignedStoreId,
+    account.assignedOwnerId,
     account.assignedBusinessId,
     account.clinic?._id,
     account.clinic?.id,
     account.store?._id,
     account.store?.id,
+    account.owner?._id,
+    account.owner?.id,
     account.business?._id,
     account.business?.id,
   ];
@@ -182,9 +214,11 @@ function getAssignedBusinessIds(account) {
   const arrayFields = [
     account.clinicIds,
     account.storeIds,
+    account.ownerIds,
     account.businessIds,
     account.assignedClinics,
     account.assignedStores,
+    account.assignedOwners,
     account.assignedBusinesses,
   ];
 
@@ -211,11 +245,27 @@ function normalizePriority(value, isEmergency) {
   return "normal";
 }
 
+function getServiceName(serviceName, provider, category) {
+  if (typeof serviceName === "string" && serviceName.trim()) {
+    return serviceName.trim();
+  }
+
+  return (
+    provider?.serviceName ||
+    provider?.specialization ||
+    provider?.department ||
+    (category === "clinic"
+      ? "General Consultation"
+      : "General Service")
+  );
+}
+
 export async function POST(request) {
   try {
     const keyId = process.env.RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
-    const authSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+    const authSecret =
+      process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
 
     if (!keyId || !keySecret || !authSecret || !process.env.MONGODB) {
       return jsonResponse(
@@ -280,6 +330,7 @@ export async function POST(request) {
     const {
       category: requestedCategory,
 
+      ownerId,
       businessId,
       clinicId,
       storeId,
@@ -296,6 +347,9 @@ export async function POST(request) {
       age,
       gender,
 
+      serviceName,
+      duration,
+
       priority,
       isEmergency,
       bookingType,
@@ -307,7 +361,6 @@ export async function POST(request) {
       slot,
       slotOpen,
       slotClose,
-      arrivalTime,
     } = body || {};
 
     const category = String(requestedCategory || "clinic")
@@ -327,9 +380,10 @@ export async function POST(request) {
     const isClinic = category === "clinic";
     const collectionName = CATEGORIES[category];
 
-    const normalizedBusinessId = normalizeId(
-      businessId || clinicId || storeId
+    const normalizedOwnerId = normalizeId(
+      ownerId || businessId || clinicId || storeId
     );
+
     const normalizedProviderId = normalizeId(
       providerId || doctorId || staffId
     );
@@ -352,7 +406,7 @@ export async function POST(request) {
     const normalizedAge = Number(age);
 
     if (
-      !normalizedBusinessId ||
+      !normalizedOwnerId ||
       !ObjectId.isValid(normalizedProviderId) ||
       !normalizedCustomerName ||
       normalizedCustomerName.length > 150 ||
@@ -399,7 +453,7 @@ export async function POST(request) {
     const db = client.db(process.env.MONGODB);
 
     const users = db.collection("users");
-    const businesses = db.collection(collectionName);
+    const owners = db.collection(collectionName);
     const team = db.collection("team");
     const bookingsCollection = db.collection("bookings");
     const paymentOrders = db.collection("paymentOrders");
@@ -418,16 +472,23 @@ export async function POST(request) {
     const teamLookup = [];
 
     if (ObjectId.isValid(tokenId)) {
-      teamLookup.push({ _id: new ObjectId(tokenId) });
+      teamLookup.push({
+        _id: new ObjectId(tokenId),
+      });
     }
 
     if (tokenEmail) {
-      teamLookup.push({ email: tokenEmail }, { emailAddress: tokenEmail });
+      teamLookup.push(
+        { email: tokenEmail },
+        { emailAddress: tokenEmail }
+      );
     }
 
     if (["doctor", "staff", "provider"].includes(sessionRole)) {
       if (teamLookup.length) {
-        account = await team.findOne({ $or: teamLookup });
+        account = await team.findOne({
+          $or: teamLookup,
+        });
       }
 
       if (account) {
@@ -435,11 +496,15 @@ export async function POST(request) {
       }
     } else {
       if (ObjectId.isValid(tokenId)) {
-        account = await users.findOne({ _id: new ObjectId(tokenId) });
+        account = await users.findOne({
+          _id: new ObjectId(tokenId),
+        });
       }
 
       if (!account && tokenEmail) {
-        account = await users.findOne({ email: tokenEmail });
+        account = await users.findOne({
+          email: tokenEmail,
+        });
       }
 
       if (account) {
@@ -457,7 +522,20 @@ export async function POST(request) {
       );
     }
 
-    if (!["customer", "patient", "user", "doctor", "staff", "provider"].includes(accountType)) {
+    accountType = String(accountType || "")
+      .trim()
+      .toLowerCase();
+
+    if (
+      ![
+        "customer",
+        "patient",
+        "user",
+        "doctor",
+        "staff",
+        "provider",
+      ].includes(accountType)
+    ) {
       return jsonResponse(
         {
           success: false,
@@ -481,38 +559,52 @@ export async function POST(request) {
     }
 
     const userId = String(account._id);
+    const userName = account.fullName || account.name || token.name || "";
+
     const userEmail =
       normalizeEmail(account.email || account.emailAddress) || tokenEmail;
+
     const userPhone = account.phone || account.mobile || "";
 
     // --------------------------------------------------
-    // 6. FIND BUSINESS (CLINIC / SALON / PARLOUR / DIAGNOSTIC)
+    // 6. FIND OWNER FROM CATEGORY COLLECTION
     // --------------------------------------------------
 
-    const businessConditions = [
-      { id: normalizedBusinessId },
-      { _id: normalizedBusinessId },
+    const ownerConditions = [
+      { id: normalizedOwnerId },
+      { _id: normalizedOwnerId },
+      { ownerId: normalizedOwnerId },
     ];
 
-    if (ObjectId.isValid(normalizedBusinessId)) {
-      businessConditions.push({ _id: new ObjectId(normalizedBusinessId) });
+    if (ObjectId.isValid(normalizedOwnerId)) {
+      const objectId = new ObjectId(normalizedOwnerId);
+      ownerConditions.push({ _id: objectId }, { ownerId: objectId });
     }
 
-    const business = await businesses.findOne({
-      $or: businessConditions,
+    const owner = await owners.findOne({
+      $or: ownerConditions,
     });
 
-    if (!business) {
+    if (!owner) {
       return jsonResponse(
         {
           success: false,
-          message: "Business not found.",
+          message: "Owner not found.",
         },
         404
       );
     }
 
-    const businessIds = getBusinessIds(business);
+    const ownerIds = getOwnerIds(owner);
+    const resolvedOwnerId = normalizeId(owner.ownerId || owner._id);
+    const resolvedBusinessId = normalizeId(owner._id);
+    const resolvedOwnerName = getOwnerName(owner);
+    const resolvedBusinessName = getBusinessName(owner);
+    const resolvedOwnerEmail = normalizeEmail(owner.ownerEmail || owner.email);
+    const resolvedOwnerPhone = owner.phone || "";
+    const resolvedOwnerAddress = getOwnerAddress(owner);
+    const resolvedCity = owner.city || "";
+    const resolvedPincode = owner.pincode || "";
 
     // --------------------------------------------------
     // 7. TEAM MEMBER PERMISSION VALIDATION
@@ -531,16 +623,17 @@ export async function POST(request) {
     }
 
     if (["staff", "provider"].includes(accountType)) {
-      const assignedBusinessIds = getAssignedBusinessIds(account);
-      const hasBusinessAccess = assignedBusinessIds.some((id) =>
-        businessIds.includes(id)
+      const assignedOwnerIds = getAssignedOwnerIds(account);
+
+      const hasOwnerAccess = assignedOwnerIds.some((id) =>
+        ownerIds.includes(id)
       );
 
-      if (!hasBusinessAccess) {
+      if (!hasOwnerAccess) {
         return jsonResponse(
           {
             success: false,
-            message: "You are not assigned to this business.",
+            message: "You are not assigned to this owner.",
           },
           403
         );
@@ -548,14 +641,14 @@ export async function POST(request) {
     }
 
     // --------------------------------------------------
-    // 8. VERIFY PROVIDER BELONGS TO BUSINESS
+    // 8. VERIFY PROVIDER BELONGS TO OWNER
     // --------------------------------------------------
 
     const rawProviderList = [
-      ...(Array.isArray(business.doctors) ? business.doctors : []),
-      ...(Array.isArray(business.staff) ? business.staff : []),
-      ...(Array.isArray(business.team) ? business.team : []),
-      ...(Array.isArray(business.members) ? business.members : []),
+      ...(Array.isArray(owner.doctors) ? owner.doctors : []),
+      ...(Array.isArray(owner.staff) ? owner.staff : []),
+      ...(Array.isArray(owner.team) ? owner.team : []),
+      ...(Array.isArray(owner.members) ? owner.members : []),
     ];
 
     const linkedProviderIds = rawProviderList
@@ -569,7 +662,8 @@ export async function POST(request) {
       return jsonResponse(
         {
           success: false,
-          message: "This specialist does not belong to the selected business.",
+          message:
+            "This specialist does not belong to the selected owner.",
         },
         404
       );
@@ -594,40 +688,79 @@ export async function POST(request) {
       );
     }
 
-    const providerAssignedIds = getAssignedBusinessIds(provider);
+    const providerAssignedIds = getAssignedOwnerIds(provider);
 
     if (
       providerAssignedIds.length > 0 &&
-      !providerAssignedIds.some((id) => businessIds.includes(id))
+      !providerAssignedIds.some((id) => ownerIds.includes(id))
     ) {
       return jsonResponse(
         {
           success: false,
-          message: "Specialist is not assigned to this business.",
+          message: "Specialist is not assigned to this owner.",
         },
         400
       );
     }
 
     // --------------------------------------------------
-    // 9. VALIDATE PROVIDER SCHEDULE & CAPACITY
+    // 9. SERVICE AND DURATION
     // --------------------------------------------------
 
+    const resolvedServiceName = getServiceName(
+      serviceName,
+      provider,
+      category
+    );
+
+    const normalizedDuration = Number(
+      duration ??
+        provider.duration ??
+        provider.checkupDuration ??
+        provider.serviceDuration ??
+        provider.consultationDuration ??
+        15
+    );
+
     if (
-      Array.isArray(provider.holidayDates) &&
-      provider.holidayDates.some((d) => String(d).slice(0, 10) === selectedDate)
+      !Number.isFinite(normalizedDuration) ||
+      normalizedDuration <= 0 ||
+      normalizedDuration > 1440
     ) {
       return jsonResponse(
         {
           success: false,
-          message: "The specialist is on holiday on the selected date.",
+          message: "Invalid booking duration.",
+        },
+        400
+      );
+    }
+
+    // --------------------------------------------------
+    // 10. VALIDATE PROVIDER SCHEDULE AND CAPACITY
+    // --------------------------------------------------
+
+    if (
+      Array.isArray(provider.holidayDates) &&
+      provider.holidayDates.some(
+        (d) => String(d).slice(0, 10) === selectedDate
+      )
+    ) {
+      return jsonResponse(
+        {
+          success: false,
+          message:
+            "The specialist is on holiday on the selected date.",
         },
         400
       );
     }
 
     const [year, month, day] = selectedDate.split("-").map(Number);
-    const appointmentDateObject = new Date(Date.UTC(year, month - 1, day));
+
+    const appointmentDateObject = new Date(
+      Date.UTC(year, month - 1, day)
+    );
 
     const dayNames = [
       "sunday",
@@ -640,6 +773,7 @@ export async function POST(request) {
     ];
 
     const dayKey = dayNames[appointmentDateObject.getUTCDay()];
+
     const daySchedule = getDaySchedule(provider.schedule, dayKey);
 
     if (
@@ -677,6 +811,7 @@ export async function POST(request) {
 
     const matchingSlot = daySchedule.slots.find((item) => {
       if (!item) return false;
+
       return (
         normalizeTime(item.open) === requestedOpen &&
         normalizeTime(item.close) === requestedClose
@@ -687,7 +822,8 @@ export async function POST(request) {
       return jsonResponse(
         {
           success: false,
-          message: "This slot is not available in the saved schedule.",
+          message:
+            "This slot is not available in the saved schedule.",
         },
         400
       );
@@ -697,7 +833,8 @@ export async function POST(request) {
       return jsonResponse(
         {
           success: false,
-          message: "Appointment time must match the selected slot's opening time.",
+          message:
+            "Appointment time must match the selected slot's opening time.",
         },
         400
       );
@@ -705,7 +842,10 @@ export async function POST(request) {
 
     const slotCloseMinutes = normalizeTime(matchingSlot.close);
 
-    if (selectedDate === today && slotCloseMinutes <= indiaMinutesNow()) {
+    if (
+      selectedDate === today &&
+      slotCloseMinutes <= indiaMinutesNow()
+    ) {
       return jsonResponse(
         {
           success: false,
@@ -717,6 +857,7 @@ export async function POST(request) {
 
     // Verify remaining slot capacity
     const slotCapacity = Number(matchingSlot.capacity);
+
     if (!Number.isInteger(slotCapacity) || slotCapacity <= 0) {
       return jsonResponse(
         {
@@ -727,51 +868,62 @@ export async function POST(request) {
       );
     }
 
-    const existingBookingsCount = await bookingsCollection.countDocuments({
-      $and: [
-        {
-          $or: [
-            { businessId: { $in: businessIds } },
-            { clinicId: { $in: businessIds } },
-            { storeId: { $in: businessIds } },
-          ],
-        },
-        {
-          $or: [
-            { providerId: normalizedProviderId },
-            { doctorId: normalizedProviderId },
-            { staffId: normalizedProviderId },
-          ],
-        },
-        {
-          $or: [
-            { date: selectedDate },
-            { appointmentDate: selectedDate },
-            { "appointment.date": selectedDate },
-          ],
-        },
-        {
-          $or: [
-            { "slot.open": matchingSlot.open, "slot.close": matchingSlot.close },
-            {
-              "appointment.slot.open": matchingSlot.open,
-              "appointment.slot.close": matchingSlot.close,
+    const existingBookingsCount =
+      await bookingsCollection.countDocuments({
+        $and: [
+          {
+            $or: [
+              { ownerId: { $in: ownerIds } },
+              { businessId: { $in: ownerIds } },
+              { clinicId: { $in: ownerIds } },
+              { storeId: { $in: ownerIds } },
+            ],
+          },
+          {
+            $or: [
+              { providerId: normalizedProviderId },
+              { doctorId: normalizedProviderId },
+              { staffId: normalizedProviderId },
+            ],
+          },
+          {
+            $or: [
+              { date: selectedDate },
+              { appointmentDate: selectedDate },
+              { "appointment.date": selectedDate },
+            ],
+          },
+          {
+            $or: [
+              {
+                "slot.open": matchingSlot.open,
+                "slot.close": matchingSlot.close,
+              },
+              {
+                "appointment.slot.open": matchingSlot.open,
+                "appointment.slot.close": matchingSlot.close,
+              },
+              { time: matchingSlot.open },
+            ],
+          },
+          {
+            status: {
+              $nin: [
+                "cancelled",
+                "canceled",
+                "no-show",
+                "noshow",
+                "rejected",
+              ],
             },
-            { time: matchingSlot.open },
-          ],
-        },
-        {
-          status: {
-            $nin: ["cancelled", "canceled", "no-show", "noshow", "rejected"],
           },
-        },
-        {
-          paymentStatus: {
-            $nin: ["failed", "unpaid", "refunded"],
+          {
+            paymentStatus: {
+              $nin: ["failed", "unpaid", "refunded"],
+            },
           },
-        },
-      ],
-    });
+        ],
+      });
 
     if (existingBookingsCount >= slotCapacity) {
       return jsonResponse(
@@ -784,14 +936,18 @@ export async function POST(request) {
     }
 
     // --------------------------------------------------
-    // 10. CUSTOMER DETAILS
+    // 11. CUSTOMER DETAILS
     // --------------------------------------------------
 
     const rawPhone = customerPhone || phone;
+
     const normalizedCustomerPhone =
       typeof rawPhone === "string" ? rawPhone.trim() : userPhone;
 
-    if (normalizedCustomerPhone && normalizedCustomerPhone.length > 20) {
+    if (
+      normalizedCustomerPhone &&
+      normalizedCustomerPhone.length > 20
+    ) {
       return jsonResponse(
         {
           success: false,
@@ -810,10 +966,21 @@ export async function POST(request) {
       isEmergency === true ||
       String(priority || "").toLowerCase() === "emergency";
 
-    const normalizedBookingPriority = normalizePriority(priority, emergency);
+    const normalizedBookingPriority = normalizePriority(
+      priority,
+      emergency
+    );
+
+    const customerData = {
+      name: normalizedCustomerName,
+      phone: normalizedCustomerPhone,
+      bookingFor: normalizedBookingFor,
+      age: normalizedAge,
+      gender,
+    };
 
     // --------------------------------------------------
-    // 11. BOOKING CHARGE
+    // 12. BOOKING CHARGE
     // --------------------------------------------------
 
     const bookingCharge = Number(
@@ -851,7 +1018,7 @@ export async function POST(request) {
     }
 
     // --------------------------------------------------
-    // 12. CREATE RAZORPAY ORDER
+    // 13. CREATE RAZORPAY ORDER
     // --------------------------------------------------
 
     const reference = randomUUID();
@@ -869,90 +1036,117 @@ export async function POST(request) {
         userId,
         accountType,
         category,
-        businessId: normalizedBusinessId,
+        collection: collectionName,
+        ownerId: resolvedOwnerId,
+        ownerName: resolvedOwnerName,
+        businessId: resolvedBusinessId,
+        businessName: resolvedBusinessName,
         providerId: normalizedProviderId,
-        ...(isClinic
-          ? { clinicId: normalizedBusinessId, doctorId: normalizedProviderId }
-          : { storeId: normalizedBusinessId, staffId: normalizedProviderId }),
         appointmentDate: selectedDate,
         bookingReference: reference,
       },
     });
 
     // --------------------------------------------------
-    // 13. SAVE PENDING PAYMENT ORDER
+    // 14. SAVE PENDING PAYMENT ORDER
     // --------------------------------------------------
 
     const now = new Date();
-    const resolvedBusinessName = getBusinessName(business);
     const resolvedProviderName = getProviderName(provider);
 
-    const customerData = {
-      name: normalizedCustomerName,
-      phone: normalizedCustomerPhone,
-      bookingFor: normalizedBookingFor,
-      age: normalizedAge,
-      gender,
+    const selectedBookingSlot = {
+      open: matchingSlot.open,
+      close: matchingSlot.close,
+      ...(matchingSlot.checkupStartTime
+        ? {
+            checkupStartTime: matchingSlot.checkupStartTime,
+          }
+        : {}),
+    };
+
+    const appointment = {
+      date: selectedDate,
+      time: matchingSlot.open,
+      slot: selectedBookingSlot,
     };
 
     const paymentRecord = {
       reference,
       razorpayOrderId: order.id,
 
+      // Logged-in account
       userId,
+      userName,
       userEmail,
+
       createdBy: {
         id: userId,
         role: accountType,
-        name:
-          account.fullName || account.name || token.name || "",
+        name: userName,
         email: userEmail,
       },
 
+      // Category
       category,
       collection: collectionName,
 
-      businessId: normalizedBusinessId,
-      providerId: normalizedProviderId,
+      // Owner & Business (from selected category collection)
+      ownerId: resolvedOwnerId,
+      ownerName: resolvedOwnerName,
+      ownerEmail: resolvedOwnerEmail,
+      ownerPhone: resolvedOwnerPhone,
+      businessId: resolvedBusinessId,
+      businessName: resolvedBusinessName,
+      address: resolvedOwnerAddress,
+      city: resolvedCity,
+      pincode: resolvedPincode,
+
+      // Compatibility fields
       ...(isClinic
         ? {
-            clinicId: normalizedBusinessId,
-            doctorId: normalizedProviderId,
+            clinicId: resolvedBusinessId,
+            clinicName: resolvedBusinessName,
           }
         : {
-            storeId: normalizedBusinessId,
-            staffId: normalizedProviderId,
+            storeId: resolvedBusinessId,
+            storeName: resolvedBusinessName,
           }),
 
-      businessName: resolvedBusinessName,
+      // Provider
+      providerId: normalizedProviderId,
       providerName: resolvedProviderName,
-      clinicName: resolvedBusinessName,
-      doctorName: resolvedProviderName,
 
+      ...(isClinic
+        ? {
+            doctorId: normalizedProviderId,
+            doctorName: resolvedProviderName,
+          }
+        : {
+            staffId: normalizedProviderId,
+            staffName: resolvedProviderName,
+          }),
+
+      // Customer
       customer: customerData,
 
+      // Service
+      serviceName: resolvedServiceName,
+      duration: normalizedDuration,
+
+      // Date and time
+      date: selectedDate,
+      time: matchingSlot.open,
+      slot: selectedBookingSlot,
+      appointment,
+
+      // Booking priority
       priority: normalizedBookingPriority,
       isEmergency: emergency,
       bookingType: bookingType || "appointment",
 
-      appointment: {
-        date: selectedDate,
-        time: matchingSlot.open,
-        slot: {
-          open: matchingSlot.open,
-          close: matchingSlot.close,
-          ...(matchingSlot.checkupStartTime
-            ? { checkupStartTime: matchingSlot.checkupStartTime }
-            : {}),
-        },
-        ...(arrivalTime !== undefined &&
-        arrivalTime !== null &&
-        arrivalTime !== ""
-          ? { arrivalTime: Number(arrivalTime) }
-          : {}),
-      },
-
+      // Payment
       amount: order.amount,
+      paymentAmount: order.amount,
       currency: order.currency,
 
       status: "pending",
@@ -966,7 +1160,7 @@ export async function POST(request) {
     await paymentOrders.insertOne(paymentRecord);
 
     // --------------------------------------------------
-    // 14. RESPONSE
+    // 15. RESPONSE
     // --------------------------------------------------
 
     return jsonResponse({
@@ -979,27 +1173,43 @@ export async function POST(request) {
 
       reference,
       category,
+      collection: collectionName,
 
+      createdBy: paymentRecord.createdBy,
+
+      ownerId: resolvedOwnerId,
+      ownerName: resolvedOwnerName,
+      ownerEmail: resolvedOwnerEmail,
+      ownerPhone: resolvedOwnerPhone,
+      businessId: resolvedBusinessId,
       businessName: resolvedBusinessName,
+      address: resolvedOwnerAddress,
+      city: resolvedCity,
+      pincode: resolvedPincode,
+
+      providerId: normalizedProviderId,
       providerName: resolvedProviderName,
-      clinicName: resolvedBusinessName,
-      doctorName: resolvedProviderName,
 
-      customerName: normalizedCustomerName,
+      customer: customerData,
 
-      createdBy: accountType,
+      serviceName: resolvedServiceName,
+      duration: normalizedDuration,
 
-      appointment: {
-        date: selectedDate,
-        time: matchingSlot.open,
-        slot: {
-          open: matchingSlot.open,
-          close: matchingSlot.close,
-        },
-      },
+      date: selectedDate,
+      time: matchingSlot.open,
+      slot: selectedBookingSlot,
+
+      priority: normalizedBookingPriority,
+      isEmergency: emergency,
+      bookingType: bookingType || "appointment",
+
+      appointment,
     });
   } catch (error) {
-    console.error("Create Razorpay order error:", error?.message || error);
+    console.error(
+      "Create Razorpay order error:",
+      error?.message || error
+    );
 
     return jsonResponse(
       {

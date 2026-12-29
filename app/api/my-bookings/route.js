@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import clientPromise from "@/lib/mongodb";
@@ -108,9 +109,7 @@ function parseTime(value) {
 
     hours %= 12;
 
-    if (meridiem === "PM") {
-      hours += 12;
-    }
+    if (meridiem === "PM") hours += 12;
   } else if (hours > 23) {
     return null;
   }
@@ -236,6 +235,10 @@ function makeIndiaDate(dateKey, minutes) {
   );
 }
 
+// --------------------------------------------------
+// BOOKING DATE
+// --------------------------------------------------
+
 function getBookingDate(booking) {
   return (
     booking.bookingDate ||
@@ -247,6 +250,10 @@ function getBookingDate(booking) {
     null
   );
 }
+
+// --------------------------------------------------
+// BOOKING SLOT
+// --------------------------------------------------
 
 function getBookingSlot(booking) {
   const raw =
@@ -321,6 +328,10 @@ function getBookingTime(booking) {
   return null;
 }
 
+// --------------------------------------------------
+// PROVIDER SCHEDULE
+// --------------------------------------------------
+
 function getProviderSchedule(booking, provider) {
   return (
     provider?.schedule ||
@@ -336,7 +347,6 @@ function getProviderSchedule(booking, provider) {
 
 function getCheckupStartTime(booking, provider, sessionInfo = null) {
   const slot = getBookingSlot(booking);
-
   const dateKey = getIndiaDateKey(getBookingDate(booking));
 
   if (dateKey) {
@@ -400,6 +410,10 @@ function getCheckupStartTime(booking, provider, sessionInfo = null) {
   return null;
 }
 
+// --------------------------------------------------
+// DURATION
+// --------------------------------------------------
+
 function getDuration(booking, provider) {
   const values = [
     booking.duration,
@@ -429,6 +443,10 @@ function getDuration(booking, provider) {
   return 15;
 }
 
+// --------------------------------------------------
+// PRIORITY AND SEQUENCE
+// --------------------------------------------------
+
 function getPriority(booking) {
   const priority = String(booking.priority || "normal")
     .trim()
@@ -448,8 +466,8 @@ function getPriority(booking) {
 function getSequence(booking) {
   const value = Number(
     booking.sequence ??
-    booking.tokenNumber ??
-    booking.token?.number
+      booking.tokenNumber ??
+      booking.token?.number
   );
 
   return Number.isFinite(value) && value > 0
@@ -465,112 +483,47 @@ function getCreatedTime(booking) {
 function getBookingId(booking) {
   return String(
     booking._id ||
-    booking.bookingId ||
-    booking.bookingReference ||
-    booking.paymentId ||
-    ""
+      booking.bookingId ||
+      booking.bookingReference ||
+      booking.paymentId ||
+      ""
   );
 }
 
-function getCancellationInfo(booking) {
-  const rawCancelledBy = String(
-    booking.cancelledBy ||
-    booking.cancellationBy ||
-    booking.canceledBy ||
-    booking.cancellationReason ||
-    ""
-  )
-    .trim()
-    .toLowerCase();
-
-  let cancelledBy = null;
-
-  if (
-    booking.byStaff === true ||
-    booking.bystaff === true ||
-    rawCancelledBy.includes("staff")
-  ) {
-    cancelledBy = "staff";
-  } else if (
-    booking.byDoctor === true ||
-    booking.bydoctor === true ||
-    rawCancelledBy.includes("doctor")
-  ) {
-    cancelledBy = "doctor";
-  } else if (
-    rawCancelledBy.includes("customer") ||
-    rawCancelledBy.includes("user")
-  ) {
-    cancelledBy = "customer";
-  }
-
-  const status = normalizeStatus(booking.status);
-
-  return {
-    cancelledBy: status === "cancelled" ? cancelledBy : null,
-
-    cancellationReason:
-      status === "cancelled"
-        ? booking.cancellationReason || null
-        : null,
-
-    cancelledAt:
-      status === "cancelled"
-        ? toDate(
-            booking.cancelledAt || booking.canceledAt
-          )?.toISOString() || null
-        : null,
-
-    refundStatus:
-      booking.refundStatus ??
-      booking.payment?.refundStatus ??
-      null,
-
-    refundId:
-      booking.refundId ??
-      booking.payment?.refundId ??
-      null,
-
-    refundAmount:
-      booking.refundAmount ??
-      booking.payment?.refundAmount ??
-      null,
-
-    refundInitiatedAt:
-      toDate(booking.refundInitiatedAt)?.toISOString() || null,
-
-    refundExpectedDays:
-      booking.refundExpectedDays ?? null,
-  };
-}
+// --------------------------------------------------
+// OWNER AND PROVIDER IDS
+// --------------------------------------------------
 
 function getBusinessId(booking) {
   return String(
-    booking.businessId ||
-    booking.clinicId ||
-    booking.storeId ||
-    booking.business?._id ||
-    booking.business?.id ||
-    booking.clinic?._id ||
-    booking.clinic?.id ||
-    booking.store?._id ||
-    booking.store?.id ||
-    ""
+    booking.ownerId ||
+      booking.businessId ||
+      booking.clinicId ||
+      booking.storeId ||
+      booking.owner?._id ||
+      booking.owner?.id ||
+      booking.business?._id ||
+      booking.business?.id ||
+      booking.clinic?._id ||
+      booking.clinic?.id ||
+      booking.store?._id ||
+      booking.store?.id ||
+      ""
   );
 }
 
 function getProviderId(booking) {
   return String(
     booking.providerId ||
-    booking.doctorId ||
-    booking.staffId ||
-    booking.provider?._id ||
-    booking.provider?.id ||
-    booking.doctor?._id ||
-    booking.doctor?.id ||
-    booking.staff?._id ||
-    booking.staff?.id ||
-    ""
+      booking.doctorId ||
+      booking.staffId ||
+      booking.provider?._id ||
+      booking.provider?.id ||
+      booking.doctor?._id ||
+      booking.doctor?.id ||
+      booking.staff?._id ||
+      booking.staff?.id ||
+      ""
   );
 }
 
@@ -604,6 +557,10 @@ function sameProvider(a, b) {
   );
 }
 
+// --------------------------------------------------
+// DEDUPLICATE BOOKINGS
+// --------------------------------------------------
+
 function deduplicateBookings(bookings) {
   const unique = new Map();
 
@@ -615,8 +572,8 @@ function deduplicateBookings(bookings) {
     const key =
       id ||
       [
-        booking.userId || "",
-        booking.email || booking.userEmail || "",
+        booking.createdBy?.id || booking.userId || "",
+        booking.userEmail || booking.createdBy?.email || "",
         getBusinessId(booking),
         getProviderId(booking),
         getIndiaDateKey(getBookingDate(booking)) || "",
@@ -644,6 +601,10 @@ function deduplicateBookings(bookings) {
   return [...unique.values()];
 }
 
+// --------------------------------------------------
+// SCHEDULED TIME
+// --------------------------------------------------
+
 function getScheduledBaseMinutes(booking, provider, sessionInfo = null) {
   const slot = getBookingSlot(booking);
 
@@ -668,7 +629,10 @@ function getScheduledBaseMinutes(booking, provider, sessionInfo = null) {
   return values.length > 0 ? Math.max(...values) : null;
 }
 
-// Customer-specific serving start. Never use teamSession.startedAt here.
+// --------------------------------------------------
+// SESSION START TIMES
+// --------------------------------------------------
+
 function getActualSessionStart(booking) {
   const values = [
     booking.sessionStartedAt,
@@ -687,7 +651,6 @@ function getActualSessionStart(booking) {
   return null;
 }
 
-// Provider's team session start.
 function getTeamSessionStartedAt(sessionInfo) {
   return toDate(sessionInfo?.startedAt);
 }
@@ -698,9 +661,11 @@ function makeSessionKey(providerId, dateKey, slotOpen, sessionId = null) {
       ? String(parseTime(slotOpen))
       : String(
           slotOpen ||
-          String(sessionId || "").split("-")[0] ||
-          ""
-        ).trim().toLowerCase();
+            String(sessionId || "").split("-")[0] ||
+            ""
+        )
+          .trim()
+          .toLowerCase();
 
   return [
     String(providerId || ""),
@@ -708,6 +673,10 @@ function makeSessionKey(providerId, dateKey, slotOpen, sessionId = null) {
     sessionOpen,
   ].join("|");
 }
+
+// --------------------------------------------------
+// QUEUE CALCULATION
+// --------------------------------------------------
 
 function calculateQueueInfo(
   booking,
@@ -719,9 +688,7 @@ function calculateQueueInfo(
 ) {
   const status = normalizeStatus(booking.status);
 
-  const dateKey = getIndiaDateKey(
-    getBookingDate(booking)
-  );
+  const dateKey = getIndiaDateKey(getBookingDate(booking));
 
   const activeBookings = queuePool
     .filter(
@@ -737,9 +704,7 @@ function calculateQueueInfo(
   let previousEndMinutes = null;
 
   for (const item of activeBookings) {
-    const itemDateKey = getIndiaDateKey(
-      getBookingDate(item)
-    );
+    const itemDateKey = getIndiaDateKey(getBookingDate(item));
 
     const itemSlot = getBookingSlot(item);
 
@@ -753,7 +718,8 @@ function calculateQueueInfo(
     const itemSessionInfo =
       sessionByPair.get(itemSessionKey) || null;
 
-    const itemProvider = item.provider || item.doctor || item.staff || provider;
+    const itemProvider =
+      item.provider || item.doctor || item.staff || provider;
 
     const itemBaseMinutes = getScheduledBaseMinutes(
       item,
@@ -790,7 +756,6 @@ function calculateQueueInfo(
     }
 
     const itemDuration = getDuration(item, itemProvider);
-
     const endMinutes = startMinutes + itemDuration;
 
     timeline.push({
@@ -834,7 +799,6 @@ function calculateQueueInfo(
   if (isActive(status)) {
     if (ownTimeline) {
       peopleAhead = ownIndex;
-
       expectedStartMinutes = ownTimeline.startMinutes;
 
       estimatedWaitMinutes = Math.max(
@@ -885,10 +849,7 @@ function calculateQueueInfo(
         ? turnDate.toISOString()
         : null;
     }
-  } else if (
-    dateKey &&
-    expectedStartMinutes !== null
-  ) {
+  } else if (dateKey && expectedStartMinutes !== null) {
     const turnDate = makeIndiaDate(
       dateKey,
       expectedStartMinutes
@@ -908,6 +869,85 @@ function calculateQueueInfo(
   };
 }
 
+// --------------------------------------------------
+// CANCELLATION AND REFUND
+// --------------------------------------------------
+
+function getCancellationInfo(booking) {
+  const rawCancelledBy = String(
+    booking.cancelledBy ||
+      booking.cancellationBy ||
+      booking.canceledBy ||
+      booking.cancellationReason ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+
+  let cancelledBy = null;
+
+  if (
+    booking.byStaff === true ||
+    booking.bystaff === true ||
+    rawCancelledBy.includes("staff")
+  ) {
+    cancelledBy = "staff";
+  } else if (
+    booking.byDoctor === true ||
+    booking.bydoctor === true ||
+    rawCancelledBy.includes("doctor")
+  ) {
+    cancelledBy = "doctor";
+  } else if (
+    rawCancelledBy.includes("customer") ||
+    rawCancelledBy.includes("user")
+  ) {
+    cancelledBy = "customer";
+  }
+
+  const status = normalizeStatus(booking.status);
+
+  return {
+    cancelledBy: status === "cancelled" ? cancelledBy : null,
+
+    cancellationReason:
+      status === "cancelled"
+        ? booking.cancellationReason || null
+        : null,
+
+    cancelledAt:
+      status === "cancelled"
+        ? toDate(booking.cancelledAt || booking.canceledAt)
+            ?.toISOString() || null
+        : null,
+
+    refundStatus:
+      booking.refundStatus ??
+      booking.payment?.refundStatus ??
+      null,
+
+    refundId:
+      booking.refundId ??
+      booking.payment?.refundId ??
+      null,
+
+    refundAmount:
+      booking.refundAmount ??
+      booking.payment?.refundAmount ??
+      null,
+
+    refundInitiatedAt:
+      toDate(booking.refundInitiatedAt)?.toISOString() || null,
+
+    refundExpectedDays:
+      booking.refundExpectedDays ?? null,
+  };
+}
+
+// --------------------------------------------------
+// SERIALIZE BOOKING
+// --------------------------------------------------
+
 function serializeBooking(
   booking,
   sessionInfo,
@@ -916,9 +956,7 @@ function serializeBooking(
 ) {
   const slotRaw = getBookingSlot(booking);
 
-  const dateKey = getIndiaDateKey(
-    getBookingDate(booking)
-  );
+  const dateKey = getIndiaDateKey(getBookingDate(booking));
 
   const checkupStartMinutes = getCheckupStartTime(
     booking,
@@ -926,7 +964,6 @@ function serializeBooking(
     sessionInfo
   );
 
-  // Prefer the actual teamSession slot.
   const actualSlotOpen =
     sessionInfo?.slotOpen || slotRaw.open;
 
@@ -958,32 +995,41 @@ function serializeBooking(
   const bookingTime =
     formatMinutesToTimeString(bookingTimeMinutes) ||
     booking.bookingTime ||
+    booking.time ||
     slot.open;
 
   const cancellationInfo = getCancellationInfo(booking);
 
+  // Payment amount.
   const originalPaymentAmount = Number(
     booking.originalPaymentAmount ??
-    booking.paymentAmount ??
-    booking.amount ??
-    booking.payment?.originalAmount ??
-    booking.payment?.amount ??
-    0
+      booking.paymentAmount ??
+      booking.amount ??
+      booking.payment?.originalAmount ??
+      booking.payment?.amount ??
+      0
   );
 
   const paymentAmount = Number(
-    booking.paymentAmount ?? originalPaymentAmount ?? 0
+    booking.paymentAmount ??
+      booking.amount ??
+      booking.payment?.amount ??
+      originalPaymentAmount
   );
 
+  // Sequence.
   const sequence = getSequence(booking);
 
   const sequenceNum =
     sequence === Number.MAX_SAFE_INTEGER ? 1 : sequence;
 
+  // Token.
   const tokenNumber =
-    booking.tokenNumber ||
-    booking.token?.number ||
-    `A${String(sequenceNum).padStart(3, "0")}`;
+    typeof booking.token === "string"
+      ? booking.token
+      : booking.tokenNumber ||
+        booking.token?.number ||
+        `A${String(sequenceNum).padStart(3, "0")}`;
 
   const actualCustomerStartedAt = getActualSessionStart(booking);
 
@@ -1006,9 +1052,9 @@ function serializeBooking(
 
   let createdAtDate = toDate(
     booking.createdAt ||
-    booking.created_at ||
-    booking.bookedAt ||
-    booking.bookingCreatedAt
+      booking.created_at ||
+      booking.bookedAt ||
+      booking.bookingCreatedAt
   );
 
   if (!createdAtDate && booking._id) {
@@ -1040,19 +1086,30 @@ function serializeBooking(
     booking.byStaff === true ||
     booking.bystaff === true;
 
-  const resolvedBusinessId = getBusinessId(booking);
-  const resolvedProviderId =
-    getProviderId(booking) ||
-    String(provider?._id || provider?.id || "");
+  // --------------------------------------------------
+  // OWNER INFORMATION
+  // --------------------------------------------------
 
-  const resolvedBusinessName =
+  const resolvedOwnerId = getBusinessId(booking);
+
+  const resolvedOwnerName =
+    booking.ownerName ||
+    booking.owner?.name ||
     booking.businessName ||
     booking.clinicName ||
     booking.storeName ||
     booking.business?.name ||
     booking.clinic?.name ||
     booking.store?.name ||
-    "Clinic";
+    "Owner";
+
+  // --------------------------------------------------
+  // PROVIDER INFORMATION
+  // --------------------------------------------------
+
+  const resolvedProviderId =
+    getProviderId(booking) ||
+    String(provider?._id || provider?.id || "");
 
   const resolvedProviderName =
     booking.providerName ||
@@ -1064,18 +1121,69 @@ function serializeBooking(
     booking.provider?.name ||
     booking.doctor?.name ||
     booking.staff?.name ||
-    "Doctor";
+    "Service Provider";
 
-  const customerObj =
-    booking.customer && typeof booking.customer === "object"
-      ? booking.customer
-      : {
-          name: booking.customerName || "",
-          phone: booking.customerPhone || booking.phone || "",
-          bookingFor: booking.bookingFor || "self",
-          age: booking.customerAge ?? booking.age ?? null,
-          gender: booking.customerGender || booking.gender || "",
-        };
+  // --------------------------------------------------
+  // CUSTOMER INFORMATION
+  // --------------------------------------------------
+
+  const customerObj = {
+    name:
+      booking.customer?.name ||
+      booking.customerName ||
+      "",
+
+    phone:
+      booking.customer?.phone ||
+      booking.customerPhone ||
+      booking.phone ||
+      "",
+
+    bookingFor:
+      booking.customer?.bookingFor ||
+      booking.bookingFor ||
+      "self",
+
+    age:
+      booking.customer?.age ??
+      booking.customerAge ??
+      booking.age ??
+      null,
+
+    gender:
+      booking.customer?.gender ||
+      booking.customerGender ||
+      booking.gender ||
+      "",
+  };
+
+  // --------------------------------------------------
+  // ACCOUNT WHICH CREATED THE BOOKING
+  // --------------------------------------------------
+
+  const createdBy = {
+    id: String(
+      booking.createdBy?.id ||
+        booking.userId ||
+        booking.user ||
+        ""
+    ),
+
+    role: String(
+      booking.createdBy?.role || "customer"
+    ),
+
+    name: String(
+      booking.createdBy?.name || ""
+    ),
+
+    email: String(
+      booking.createdBy?.email ||
+        booking.userEmail ||
+        booking.email ||
+        ""
+    ),
+  };
 
   return {
     _id: String(booking._id),
@@ -1085,75 +1193,150 @@ function serializeBooking(
       booking.bookingId ||
       `REF-${String(booking._id).slice(-8).toUpperCase()}`,
 
-    userId: String(
-      booking.userId || booking.user || ""
-    ),
-
-    category: booking.category || "clinic",
-
-    createdAt,
-    updatedAt,
-    rescheduledAt,
-    bookedAt: createdAt,
-
-    businessId: resolvedBusinessId,
-    businessName: resolvedBusinessName,
-    clinicId: resolvedBusinessId,
-    clinicName: resolvedBusinessName,
-
-    providerId: resolvedProviderId,
-    providerName: resolvedProviderName,
-    doctorId: resolvedProviderId,
-    doctorName: resolvedProviderName,
-
-    bookingDate: dateKey,
-
-    slot,
-    bookingTime,
+    token: tokenNumber,
 
     sequence: sequenceNum,
-    tokenNumber,
 
+    // Account information.
+    userId: String(booking.userId || createdBy.id),
+    userEmail: String(booking.userEmail || createdBy.email),
+
+    createdBy,
+
+    // --------------------------------------------------
+    // OWNER INFORMATION
+    // --------------------------------------------------
+
+    category: String(
+      booking.category || "clinic"
+    ).toLowerCase(),
+
+    collection: booking.collection || null,
+
+    ownerId: resolvedOwnerId,
+
+    ownerName: resolvedOwnerName,
+
+    address: booking.address || "",
+
+    // Backward-compatible business aliases.
+    businessId: resolvedOwnerId,
+
+    businessName: resolvedOwnerName,
+
+    clinicId: String(
+      booking.clinicId ||
+        booking.ownerId ||
+        booking.businessId ||
+        ""
+    ),
+
+    clinicName:
+      booking.clinicName ||
+      booking.ownerName ||
+      booking.businessName ||
+      "",
+
+    storeId: String(
+      booking.storeId ||
+        booking.ownerId ||
+        booking.businessId ||
+        ""
+    ),
+
+    storeName:
+      booking.storeName ||
+      booking.ownerName ||
+      booking.businessName ||
+      "",
+
+    // --------------------------------------------------
+    // PROVIDER INFORMATION
+    // --------------------------------------------------
+
+    providerId: resolvedProviderId,
+
+    providerName: resolvedProviderName,
+
+    // Backward-compatible doctor aliases.
+    doctorId: String(
+      booking.doctorId || booking.providerId || ""
+    ),
+
+    doctorName:
+      booking.doctorName || booking.providerName || "",
+
+    // --------------------------------------------------
+    // CUSTOMER INFORMATION
+    // --------------------------------------------------
+
+    customer: {
+      name: String(customerObj.name),
+      phone: String(customerObj.phone),
+      bookingFor: String(customerObj.bookingFor).toLowerCase(),
+      age: customerObj.age,
+      gender: String(customerObj.gender),
+    },
+
+    // Backward-compatible customer aliases.
+    customerName: String(customerObj.name),
+    customerPhone: String(customerObj.phone),
+    bookingFor: String(customerObj.bookingFor).toLowerCase(),
+    customerAge: customerObj.age,
+    customerGender: String(customerObj.gender),
+
+    // Service information.
+    serviceName: booking.serviceName || "",
+
+    duration: queueInfo.duration,
+
+    // Appointment information.
+    date: dateKey,
+
+    time: bookingTime,
+
+    slot,
+
+    bookingType: booking.bookingType || "appointment",
+
+    arrivalTime: booking.arrivalTime || null,
+
+    // Status.
     status: normalizeStatus(booking.status),
+
+    priority: String(
+      booking.priority || "normal"
+    ).toLowerCase(),
+
+    isEmergency:
+      booking.isEmergency === true ||
+      String(booking.priority || "").toLowerCase() === "emergency",
 
     byDoctor: isByDoctor,
     bydoctor: isByDoctor,
     byStaff: isByStaff,
     bystaff: isByStaff,
 
-    priority: String(
-      booking.priority || "normal"
-    ).toLowerCase(),
+    // Dates.
+    createdAt,
+    updatedAt,
+    rescheduledAt,
+    bookedAt: createdAt,
 
-    customer: customerObj,
-
-    customerName:
-      booking.customerName || customerObj.name || "",
-
-    customerPhone:
-      booking.customerPhone || booking.phone || customerObj.phone || "",
-
-    customerAge:
-      booking.customerAge ?? customerObj.age ?? null,
-
-    customerGender:
-      booking.customerGender || customerObj.gender || "",
-
-    bookingFor: String(
-      booking.bookingFor ||
-      customerObj.bookingFor ||
-      customerObj.type ||
-      "self"
-    ).toLowerCase(),
-
-    duration: queueInfo.duration,
-
+    // Payment.
+    amount: paymentAmount,
     paymentAmount,
     originalPaymentAmount,
 
     paymentStatus: booking.paymentStatus || "paid",
 
-    // Actual teamSessions document information
+    razorpayOrderId: booking.razorpayOrderId || null,
+
+    paymentId: booking.paymentId || null,
+
+    currency: booking.currency || "INR",
+
+    // Team session information.
     sessionStatus: sessionInfo?.status || null,
 
     sessionId: sessionInfo?.sessionId || null,
@@ -1177,25 +1360,23 @@ function serializeBooking(
 
     sessionCancelled: sessionInfo?.cancel === true,
 
-    // Customer-specific serving information
+    // Customer-specific serving information.
     customerStartedAt: actualCustomerStartedAt
       ? actualCustomerStartedAt.toISOString()
       : null,
 
     peopleAhead: queueInfo.peopleAhead,
 
+    estimatedWaitMinutes: queueInfo.estimatedWaitMinutes,
+
     expectedTurnAt: queueInfo.expectedTurnAt,
 
-    lat:
-      latitude !== null
-        ? Number(latitude)
-        : null,
+    // Location.
+    lat: latitude !== null ? Number(latitude) : null,
 
-    lng:
-      longitude !== null
-        ? Number(longitude)
-        : null,
+    lng: longitude !== null ? Number(longitude) : null,
 
+    // Cancellation and refund information.
     cancelledBy: cancellationInfo.cancelledBy,
 
     cancellationReason:
@@ -1217,6 +1398,10 @@ function serializeBooking(
   };
 }
 
+// --------------------------------------------------
+// CUSTOMER AUTHENTICATION QUERY
+// --------------------------------------------------
+
 function buildUserQuery(token) {
   const clauses = [];
 
@@ -1224,20 +1409,19 @@ function buildUserQuery(token) {
     token.id || token.sub || ""
   ).trim();
 
-  const subject = String(
-    token.sub || ""
-  ).trim();
+  const subject = String(token.sub || "").trim();
 
-  const email = String(
-    token.email || ""
-  ).trim().toLowerCase();
+  const email = String(token.email || "")
+    .trim()
+    .toLowerCase();
 
   for (const id of new Set(
     [tokenId, subject].filter(Boolean)
   )) {
     clauses.push(
       { userId: id },
-      { user: id }
+      { user: id },
+      { "createdBy.id": id }
     );
 
     if (ObjectId.isValid(id) && id.length === 24) {
@@ -1245,7 +1429,8 @@ function buildUserQuery(token) {
 
       clauses.push(
         { userId: objectId },
-        { user: objectId }
+        { user: objectId },
+        { "createdBy.id": objectId }
       );
     }
   }
@@ -1259,8 +1444,7 @@ function buildUserQuery(token) {
     clauses.push(
       { email: emailRegex },
       { userEmail: emailRegex },
-      { userId: email },
-      { user: email }
+      { "createdBy.email": emailRegex }
     );
   }
 
@@ -1279,6 +1463,10 @@ function addIdCandidates(values, id) {
   }
 }
 
+// --------------------------------------------------
+// GET API
+// --------------------------------------------------
+
 export async function GET(request) {
   try {
     const secret =
@@ -1295,6 +1483,7 @@ export async function GET(request) {
       );
     }
 
+    // 1. Authenticate customer.
     const token = await getToken({
       req: request,
       secret,
@@ -1320,12 +1509,12 @@ export async function GET(request) {
       );
     }
 
+    // 2. Connect MongoDB.
     const client = await clientPromise;
     const db = client.db(process.env.MONGODB);
 
     const bookingsCollection = db.collection("bookings");
 
-    // Collection name is teamSessions (plural)
     const teamSessionsCollection = db.collection("teamSessions");
 
     const userQuery = buildUserQuery(token);
@@ -1340,7 +1529,7 @@ export async function GET(request) {
       );
     }
 
-    // 1. Fetch customer's bookings
+    // 3. Fetch this customer's bookings.
     const bookingDocuments = await bookingsCollection
       .find({
         $or: userQuery,
@@ -1355,7 +1544,7 @@ export async function GET(request) {
       });
     }
 
-    // 2. Fetch matching teamSessions
+    // 4. Fetch matching team sessions.
     const sessionConditions = [];
 
     for (const booking of bookingDocuments) {
@@ -1401,12 +1590,14 @@ export async function GET(request) {
           .toArray()
       : [];
 
-    // Match sessions using providerId/doctorId + date + slotOpen
+    // 5. Match sessions using providerId + date + slotOpen.
     const sessionByPair = new Map();
 
     for (const session of teamSessions) {
       const sessionProviderId =
-        session?.providerId || session?.doctorId || session?.staffId;
+        session?.providerId ||
+        session?.doctorId ||
+        session?.staffId;
 
       if (!sessionProviderId || !session?.date) {
         continue;
@@ -1437,8 +1628,19 @@ export async function GET(request) {
       }
     }
 
-    // 3. Fetch all active queue bookings
+    // 6. Fetch all active queue bookings.
     const queueConditions = [];
+
+    const activeStatusList = [
+      "waiting",
+      "serving",
+      "in-progress",
+      "in_progress",
+      "in progress",
+      "Waiting",
+      "Serving",
+      "In Progress",
+    ];
 
     for (const booking of bookingDocuments) {
       const providerId = getProviderId(booking);
@@ -1455,28 +1657,21 @@ export async function GET(request) {
 
       const idList = [...providerCandidates];
 
-      const activeStatusList = [
-        "waiting",
-        "serving",
-        "in-progress",
-        "in_progress",
-        "in progress",
-        "Waiting",
-        "Serving",
-        "In Progress",
-      ];
-
+      // Match the actual MongoDB booking date and provider.
       queueConditions.push(
         {
           doctorId: { $in: idList },
+          date: dateKey,
           status: { $in: activeStatusList },
         },
         {
           providerId: { $in: idList },
+          date: dateKey,
           status: { $in: activeStatusList },
         },
         {
           staffId: { $in: idList },
+          date: dateKey,
           status: { $in: activeStatusList },
         }
       );
@@ -1495,7 +1690,7 @@ export async function GET(request) {
       ...bookingDocuments,
     ]);
 
-    // 4. Calculate booking and queue information
+    // 7. Calculate booking and queue information.
     const now = new Date();
 
     const result = bookingDocuments.map((booking) => {
@@ -1517,7 +1712,11 @@ export async function GET(request) {
       const sessionInfo =
         sessionByPair.get(sessionKey) || null;
 
-      const provider = booking.provider || booking.doctor || booking.staff || null;
+      const provider =
+        booking.provider ||
+        booking.doctor ||
+        booking.staff ||
+        null;
 
       const queueInfo = calculateQueueInfo(
         booking,
@@ -1536,10 +1735,10 @@ export async function GET(request) {
       );
     });
 
-    // 5. Sort bookings
+    // 8. Sort bookings by date and sequence.
     result.sort((a, b) => {
-      const dateA = a.bookingDate || "";
-      const dateB = b.bookingDate || "";
+      const dateA = a.date || "";
+      const dateB = b.date || "";
 
       if (dateA !== dateB) {
         return dateB.localeCompare(dateA);
@@ -1548,7 +1747,7 @@ export async function GET(request) {
       return a.sequence - b.sequence;
     });
 
-    // 6. Return response
+    // 9. Return response.
     return NextResponse.json({
       success: true,
       bookings: result,

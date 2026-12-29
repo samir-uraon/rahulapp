@@ -1,3 +1,4 @@
+ 
 import { NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import clientPromise from "@/lib/mongodb";
@@ -8,6 +9,13 @@ export const revalidate = 0;
 export const runtime = "nodejs";
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+
+const CATEGORY_COLLECTIONS = {
+  clinic: "clinics",
+  saloon: "saloons",
+  "beauty-parlour": "parlour",
+  "diagnostic-centre": "diagnostic",
+};
 
 const CANCELLABLE_STATUSES = [
   "waiting",
@@ -34,13 +42,24 @@ const BLOCKED_STATUSES = [
 
 function jsonError(message, status = 400) {
   return NextResponse.json(
-    { success: false, message },
-    { status }
+    {
+      success: false,
+      message,
+    },
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    }
   );
 }
 
 function escapeRegex(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return String(value).replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&"
+  );
 }
 
 function normalizeStatus(status) {
@@ -51,6 +70,26 @@ function normalizeStatus(status) {
     .replaceAll(" ", "-");
 }
 
+function normalizeRole(role) {
+  const normalized = String(role || "")
+    .trim()
+    .toLowerCase();
+
+  if (
+    ["user", "customer"].includes(normalized)
+  ) {
+    return "customer";
+  }
+
+  if (
+    ["doctor", "staff", "owner"].includes(normalized)
+  ) {
+    return normalized;
+  }
+
+  return null;
+}
+
 function getCreatedAt(booking) {
   if (!booking?.createdAt) return null;
 
@@ -59,38 +98,53 @@ function getCreatedAt(booking) {
       ? booking.createdAt
       : new Date(booking.createdAt);
 
-  return Number.isNaN(date.getTime()) ? null : date;
+  return Number.isNaN(date.getTime())
+    ? null
+    : date;
 }
 
-function getCancellationInfo(createdAt, cancelledAt, cancelledBy = "patient") {
-  const isDoctorCancellation =
-    cancelledBy === "doctor" || cancelledBy === "staff";
+function getIdentifierValues(identifier) {
+  const value = String(identifier || "").trim();
 
-  const elapsedMs =
-    cancelledAt.getTime() - createdAt.getTime();
+  if (!value) return [];
 
-  if (elapsedMs < 0) {
-    throw new Error(
-      "Booking creation time is later than cancellation time."
-    );
+  const values = [value];
+
+  if (
+    value.length === 24 &&
+    ObjectId.isValid(value)
+  ) {
+    values.push(new ObjectId(value));
   }
 
-  const elapsedMinutes = Math.floor(elapsedMs / 60000);
+  return values;
+}
 
-  // Doctor/staff cancellation ALWAYS bypasses 2-hour check and gets full refund
-  const cancelledWithinTwoHours =
-    isDoctorCancellation || elapsedMs <= TWO_HOURS_MS;
+function buildFieldClauses(fields, values) {
+  const clauses = [];
 
-  return {
-    cancelledWithinTwoHours,
-    elapsedMinutes,
-    cancellationWindow: isDoctorCancellation
-      ? "doctor-cancellation"
-      : cancelledWithinTwoHours
-      ? "within-2-hours"
-      : "after-2-hours",
-    refundEligible: cancelledWithinTwoHours,
+  for (const field of fields) {
+    for (const value of values) {
+      clauses.push({
+        [field]: value,
+      });
+    }
+  }
+
+  return clauses;
+}
+
+function getEmailClauses(fields, email) {
+  if (!email) return [];
+
+  const regex = {
+    $regex: `^${escapeRegex(email)}$`,
+    $options: "i",
   };
+
+  return fields.map((field) => ({
+    [field]: regex,
+  }));
 }
 
 function isCancellable(status) {
@@ -102,64 +156,285 @@ function isCancellable(status) {
   );
 }
 
-// --------------------------------------------------
-// AUTHENTICATION / BOOKING OWNERSHIP
-// --------------------------------------------------
+function getCancellationInfo(
+  createdAt,
+  cancelledAt,
+  cancelledBy
+) {
+  const isBusinessCancellation = [
+    "doctor",
+    "staff",
+    "owner",
+  ].includes(cancelledBy);
 
-function buildUserQuery(token) {
-  const clauses = [];
+  const elapsedMs =
+    cancelledAt.getTime() - createdAt.getTime();
 
-  const ids = [
-    String(token.id || "").trim(),
-    String(token.sub || "").trim(),
-  ].filter(Boolean);
-
-  for (const id of new Set(ids)) {
-    clauses.push(
-      { userId: id },
-      { user: id }
+  if (elapsedMs < 0) {
+    throw new Error(
+      "Invalid booking creation time."
     );
-
-    if (ObjectId.isValid(id) && id.length === 24) {
-      const objectId = new ObjectId(id);
-
-      clauses.push(
-        { userId: objectId },
-        { user: objectId }
-      );
-    }
   }
+
+  const elapsedMinutes = Math.floor(
+    elapsedMs / 60000
+  );
+
+  const cancelledWithinTwoHours =
+    isBusinessCancellation ||
+    elapsedMs <= TWO_HOURS_MS;
+
+  return {
+    cancelledWithinTwoHours,
+    elapsedMinutes,
+
+    cancellationWindow: isBusinessCancellation
+      ? `${cancelledBy}-cancellation`
+      : cancelledWithinTwoHours
+      ? "within-2-hours"
+      : "after-2-hours",
+
+    refundEligible: cancelledWithinTwoHours,
+  };
+}
+
+// --------------------------------------------------
+// PAYMENT HELPERS
+// --------------------------------------------------
+
+function getRazorpayPaymentId(booking) {
+  return (
+    booking?.paymentId ||
+    booking?.razorpayPaymentId ||
+    booking?.payment?.paymentId ||
+    booking?.payment?.razorpayPaymentId ||
+    booking?.razorpay?.paymentId ||
+    null
+  );
+}
+
+function getRazorpayOrderId(booking) {
+  return (
+    booking?.razorpayOrderId ||
+    booking?.orderId ||
+    booking?.payment?.razorpayOrderId ||
+    booking?.payment?.orderId ||
+    null
+  );
+}
+
+// --------------------------------------------------
+// AUTHENTICATED ACCOUNT IDENTITY
+// --------------------------------------------------
+
+function getTokenIdentity(token) {
+  const id = String(
+    token.id ||
+    token.sub ||
+    token.userId ||
+    ""
+  ).trim();
 
   const email = String(token.email || "")
     .trim()
     .toLowerCase();
 
-  if (email) {
-    const regex = {
-      $regex: `^${escapeRegex(email)}$`,
-      $options: "i",
-    };
+  return {
+    id,
+    values: getIdentifierValues(id),
+    email,
 
+    role: normalizeRole(
+      token.role ||
+      token.userRole ||
+      token.accountType
+    ),
+  };
+}
+
+async function getTeamAccount(db, identity) {
+  const clauses = [];
+
+  if (identity.values.length) {
     clauses.push(
-      { email: regex },
-      { userEmail: regex },
-      { userId: email },
-      { user: email }
+      ...buildFieldClauses(
+        ["_id", "id"],
+        identity.values
+      )
     );
   }
 
-  return clauses;
+  if (identity.email) {
+    clauses.push(
+      ...getEmailClauses(
+        ["email", "userEmail"],
+        identity.email
+      )
+    );
+  }
+
+  if (!clauses.length) return null;
+
+  return db.collection("team").findOne({
+    $or: clauses,
+  });
 }
 
-function getIdentifierQuery(identifier) {
-  const values = [identifier];
+// --------------------------------------------------
+// BOOKING ACCESS
+// --------------------------------------------------
 
-  if (
-    ObjectId.isValid(identifier) &&
-    identifier.length === 24
-  ) {
-    values.push(new ObjectId(identifier));
+async function getBookingAccess({ db, token }) {
+  const identity = getTokenIdentity(token);
+
+  if (!identity.id && !identity.email) {
+    return {
+      error: "Unable to identify your account.",
+      status: 401,
+    };
   }
+
+  if (!identity.role) {
+    return {
+      error: "Your account role is not supported.",
+      status: 403,
+    };
+  }
+
+  const values = identity.values;
+  const email = identity.email;
+
+  let clauses = [];
+
+  // CUSTOMER
+  if (identity.role === "customer") {
+    clauses = [
+      ...buildFieldClauses(
+        [
+          "userId",
+          "createdBy.id",
+        ],
+        values
+      ),
+
+      ...getEmailClauses(
+        [
+          "userEmail",
+          "email",
+          "createdBy.email",
+        ],
+        email
+      ),
+    ];
+  }
+
+  // DOCTOR / PROVIDER
+  if (identity.role === "doctor") {
+    clauses = [
+      ...buildFieldClauses(
+        [
+          "providerId",
+          "provider.id",
+        ],
+        values
+      ),
+
+      ...getEmailClauses(
+        [
+          "providerEmail",
+        ],
+        email
+      ),
+    ];
+  }
+
+  // OWNER
+  if (identity.role === "owner") {
+    clauses = [
+      ...buildFieldClauses(
+        [
+          "ownerId",
+          "ownerUserId",
+        ],
+        values
+      ),
+
+      ...getEmailClauses(
+        [
+          "ownerEmail",
+        ],
+        email
+      ),
+    ];
+  }
+
+  // STAFF
+  if (identity.role === "staff") {
+    const teamAccount = await getTeamAccount(
+      db,
+      identity
+    );
+
+    if (!teamAccount) {
+      return {
+        error: "Staff account not found.",
+        status: 403,
+      };
+    }
+
+    const assignedOwnerId =
+      teamAccount.ownerId ||
+      teamAccount.businessOwnerId ||
+      teamAccount.assignedOwnerId ||
+      null;
+
+    const assignedOwnerValues =
+      getIdentifierValues(assignedOwnerId);
+
+    clauses = [
+      ...buildFieldClauses(
+        [
+          "staffId",
+          "createdBy.id",
+        ],
+        values
+      ),
+
+      ...buildFieldClauses(
+        [
+          "ownerId",
+          "ownerUserId",
+        ],
+        assignedOwnerValues
+      ),
+
+      ...getEmailClauses(
+        ["createdBy.email"],
+        email
+      ),
+    ];
+  }
+
+  if (!clauses.length) {
+    return {
+      error: "Unable to verify booking ownership.",
+      status: 403,
+    };
+  }
+
+  return {
+    identity,
+    clauses,
+    cancelledBy: identity.role,
+  };
+}
+
+// --------------------------------------------------
+// BOOKING IDENTIFIER
+// --------------------------------------------------
+
+function getIdentifierQuery(identifier) {
+  const values = getIdentifierValues(identifier);
 
   return [
     { _id: { $in: values } },
@@ -169,19 +444,8 @@ function getIdentifierQuery(identifier) {
   ];
 }
 
-function getRazorpayPaymentId(booking) {
-  return (
-    booking?.razorpayPaymentId ||
-    booking?.paymentId ||
-    booking?.payment?.razorpayPaymentId ||
-    booking?.payment?.paymentId ||
-    booking?.razorpay?.paymentId ||
-    null
-  );
-}
-
 // --------------------------------------------------
-// RAZORPAY
+// RAZORPAY CREDENTIALS
 // --------------------------------------------------
 
 function getRazorpayCredentials() {
@@ -197,11 +461,21 @@ function getRazorpayCredentials() {
   return {
     authorization:
       "Basic " +
-      Buffer.from(`${keyId}:${keySecret}`).toString("base64"),
+      Buffer.from(
+        `${keyId}:${keySecret}`
+      ).toString("base64"),
   };
 }
 
-async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patient") {
+// --------------------------------------------------
+// INITIATE RAZORPAY REFUND
+// --------------------------------------------------
+
+async function initiateRazorpayRefund(
+  booking,
+  now,
+  reason
+) {
   const paymentId = getRazorpayPaymentId(booking);
 
   const bookingPaymentStatus = String(
@@ -217,7 +491,6 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
     "successful",
   ];
 
-  // No payment means no refund is required.
   if (
     !paymentId &&
     !paidStatuses.includes(bookingPaymentStatus)
@@ -226,19 +499,20 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
       refundStatus: "not-applicable",
       refundId: null,
       refundAmount: null,
-      paymentStatus: bookingPaymentStatus || "unpaid",
+      paymentStatus:
+        bookingPaymentStatus || "unpaid",
     };
   }
 
   if (!paymentId) {
     throw new Error(
-      "Payment was successful, but the Razorpay payment ID is missing. Please contact support."
+      "Payment was successful, but the Razorpay payment ID is missing."
     );
   }
 
   const credentials = getRazorpayCredentials();
 
-  // Verify payment with Razorpay.
+  // VERIFY PAYMENT
   const paymentResponse = await fetch(
     `https://api.razorpay.com/v1/payments/${encodeURIComponent(
       paymentId
@@ -262,11 +536,10 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
 
     throw new Error(
       paymentData.error?.description ||
-      "Unable to verify your payment with Razorpay."
+      "Unable to verify payment with Razorpay."
     );
   }
 
-  // Only captured payments can be refunded.
   if (paymentData.status !== "captured") {
     return {
       refundStatus: "not-applicable",
@@ -276,7 +549,7 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
     };
   }
 
-  // Initiate full refund.
+  // CREATE FULL REFUND
   const refundResponse = await fetch(
     `https://api.razorpay.com/v1/payments/${encodeURIComponent(
       paymentId
@@ -289,13 +562,15 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
       },
       body: JSON.stringify({
         notes: {
-          reason: reason,
+          reason: reason.slice(0, 200),
+
           bookingReference: String(
             booking.bookingReference ||
             booking.bookingId ||
             booking._id ||
             ""
           ),
+
           requestedAt: now.toISOString(),
         },
       }),
@@ -313,13 +588,13 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
 
     throw new Error(
       refundData.error?.description ||
-      "Unable to initiate refund. Please contact support if the issue continues."
+      "Unable to initiate refund."
     );
   }
 
   if (!refundData.id) {
     throw new Error(
-      "Razorpay did not return a refund ID. Please verify the refund in your Razorpay dashboard."
+      "Razorpay did not return a refund ID."
     );
   }
 
@@ -332,38 +607,38 @@ async function initiateRazorpayRefund(booking, now, reason = "Cancelled by patie
         ? refundData.amount
         : paymentData.amount,
 
-    paymentStatus: paymentData.status,
+    paymentStatus:
+      refundData.status === "processed"
+        ? "refunded"
+        : "refund-pending",
+
     refundInitiatedAt: now,
     refundExpectedDays: "3-4 working days",
   };
 }
 
 // --------------------------------------------------
-// REFUND RECORDS
+// CREATE REFUND RECORD
+// CUSTOMER + USER + PROVIDER STRUCTURE
 // --------------------------------------------------
 
-function createRefundRecord({ booking, refund, now, cancellationReason }) {
+function createRefundRecord({
+  booking,
+  refund,
+  now,
+  cancellationReason,
+  cancelledBy,
+}) {
+  const customer = booking.customer || {};
+
   const paymentId = getRazorpayPaymentId(booking);
-
-  const appointmentDate =
-    booking.bookingDate ||
-    booking.appointmentDate ||
-    booking.date ||
-    booking.appointment?.date ||
-    null;
-
-  const appointmentTime =
-    booking.bookingTime ||
-    booking.time ||
-    booking.appointmentTime ||
-    booking.appointment?.time ||
-    null;
+  const orderId = getRazorpayOrderId(booking);
 
   return {
     refundId: refund.refundId,
     refundStatus: refund.refundStatus,
     refundAmount: refund.refundAmount,
-    currency: "INR",
+    currency: booking.currency || "INR",
 
     refundInitiatedAt:
       refund.refundInitiatedAt || now,
@@ -371,90 +646,139 @@ function createRefundRecord({ booking, refund, now, cancellationReason }) {
     refundExpectedDays:
       refund.refundExpectedDays || null,
 
-    userId: String(
-      booking.userId || booking.user || ""
-    ),
+    // USER ACCOUNT INFORMATION
+    userId: String(booking.userId || ""),
+
+    user: {
+      id: String(
+        booking.userId ||
+        booking.createdBy?.id ||
+        ""
+      ),
+
+      name:
+        booking.userName ||
+        booking.createdBy?.name ||
+        null,
+
+      email:
+        booking.userEmail ||
+        booking.createdBy?.email ||
+        null,
+    },
 
     userName:
       booking.userName ||
-      booking.patient?.name ||
-      booking.patientName ||
+      booking.createdBy?.name ||
       null,
 
     userEmail:
       booking.userEmail ||
-      booking.email ||
+      booking.createdBy?.email ||
       null,
 
-    userPhone:
-      booking.phone ||
-      booking.patient?.phone ||
+    // CUSTOMER INFORMATION
+    customer: {
+      name:
+        customer.name ||
+        booking.customerName ||
+        booking.userName ||
+        null,
+
+      phone:
+        customer.phone ||
+        booking.customerPhone ||
+        null,
+
+      bookingFor:
+        customer.bookingFor ||
+        booking.bookingFor ||
+        null,
+
+      age:
+        customer.age ??
+        booking.customerAge ??
+        null,
+
+      gender:
+        customer.gender ||
+        booking.customerGender ||
+        null,
+    },
+
+    customerName:
+      customer.name ||
+      booking.customerName ||
+      booking.userName ||
       null,
 
-    bookingId: String(
-      booking._id ||
-      booking.bookingId ||
-      ""
-    ),
+    customerPhone:
+      customer.phone ||
+      booking.customerPhone ||
+      null,
+
+    // BOOKING INFORMATION
+    bookingId: String(booking._id || ""),
 
     bookingReference:
       booking.bookingReference || null,
 
-    clinicId:
-      booking.clinicId ||
-      booking.clinic?._id ||
-      null,
+    token: booking.token || null,
 
-    clinicName:
-      booking.clinicName ||
-      booking.clinic?.name ||
-      null,
+    category: booking.category || null,
+    collection: booking.collection || null,
 
-    doctorId:
-      booking.doctorId ||
-      booking.doctor?._id ||
-      null,
+    // BUSINESS INFORMATION
+    ownerId: booking.ownerId || null,
+    ownerName: booking.ownerName || null,
+    ownerEmail: booking.ownerEmail || null,
 
-    doctorName:
-      booking.doctorName ||
-      booking.doctor?.name ||
-      null,
+    businessId: booking.businessId || null,
+    businessName: booking.businessName || null,
+    address: booking.address || null,
 
-    patient:
-      booking.patient || {
-        name: booking.patientName || null,
-        phone: booking.phone || null,
-      },
+    // PROVIDER INFORMATION
+    providerId: booking.providerId || null,
+    providerName: booking.providerName || null,
 
+    // SERVICE INFORMATION
+    serviceName: booking.serviceName || null,
+    duration: booking.duration || null,
+
+    // APPOINTMENT INFORMATION
     appointment: {
-      date: appointmentDate,
-      time: appointmentTime,
-      slot:
-        booking.slot ||
-        booking.selectedSlot ||
-        null,
+      date: booking.date || null,
+      time: booking.time || null,
+      slot: booking.slot || null,
     },
 
+    priority: booking.priority || "normal",
+    bookingType: booking.bookingType || null,
+
+    // PAYMENT INFORMATION
     paymentId,
     razorpayPaymentId: paymentId,
-
-    razorpayOrderId:
-      booking.razorpayOrderId ||
-      booking.orderId ||
-      booking.payment?.orderId ||
-      null,
+    razorpayOrderId: orderId,
 
     originalPaymentAmount:
       booking.amount ??
       booking.payment?.amount ??
       null,
 
-    paymentStatus: "refunded",
+    paymentStatus: refund.paymentStatus,
+
+    // CANCELLATION INFORMATION
+    cancelledBy,
     cancellationReason,
+
     createdAt: now,
     updatedAt: now,
   };
 }
+
+// --------------------------------------------------
+// SAVE REFUND RECORD
+// --------------------------------------------------
 
 async function persistRefundRecords({
   db,
@@ -462,6 +786,7 @@ async function persistRefundRecords({
   refund,
   now,
   cancellationReason,
+  cancelledBy,
 }) {
   if (
     refund.refundStatus === "not-applicable" ||
@@ -470,40 +795,53 @@ async function persistRefundRecords({
     return;
   }
 
-  const refundsCollection = db.collection("refunds");
-  const paymentRecordCollection =
-    db.collection("paymentRecord");
-
   const refundRecord = createRefundRecord({
     booking,
     refund,
     now,
     cancellationReason,
+    cancelledBy,
   });
 
   const { createdAt, ...refundFields } = refundRecord;
 
-  await refundsCollection.updateOne(
-    { refundId: refund.refundId },
+  // REFUNDS COLLECTION
+  await db.collection("refunds").updateOne(
+    {
+      refundId: refund.refundId,
+    },
     {
       $set: {
         ...refundFields,
         updatedAt: now,
       },
+
       $setOnInsert: {
         createdAt,
       },
     },
-    { upsert: true }
+    {
+      upsert: true,
+    }
   );
 
-  const paymentId = getRazorpayPaymentId(booking);
+  // PAYMENT RECORD SYNCHRONIZATION
   const paymentConditions = [];
+
+  const paymentId = getRazorpayPaymentId(booking);
+  const orderId = getRazorpayOrderId(booking);
 
   if (paymentId) {
     paymentConditions.push(
       { paymentId },
       { razorpayPaymentId: paymentId }
+    );
+  }
+
+  if (orderId) {
+    paymentConditions.push(
+      { orderId },
+      { razorpayOrderId: orderId }
     );
   }
 
@@ -513,27 +851,42 @@ async function persistRefundRecords({
     });
   }
 
-  if (paymentConditions.length) {
-    await paymentRecordCollection.updateMany(
-      {
-        $or: paymentConditions,
-      },
-      {
-        $set: {
-          paymentStatus: "refunded",
-          status: "refunded",
-          refundStatus: refund.refundStatus,
-          refundId: refund.refundId,
-          refundAmount: refund.refundAmount,
-          refundInitiatedAt:
-            refund.refundInitiatedAt || now,
-          refundExpectedDays:
-            refund.refundExpectedDays || null,
-          updatedAt: now,
-        },
-      }
-    );
-  }
+  if (!paymentConditions.length) return;
+
+  const paymentQuery = {
+    $or: paymentConditions,
+  };
+
+  const updatePayment = {
+    $set: {
+      paymentStatus: refund.paymentStatus,
+      status: refund.paymentStatus,
+
+      refundStatus: refund.refundStatus,
+      refundId: refund.refundId,
+      refundAmount: refund.refundAmount,
+
+      refundInitiatedAt:
+        refund.refundInitiatedAt || now,
+
+      refundExpectedDays:
+        refund.refundExpectedDays || null,
+
+      updatedAt: now,
+    },
+  };
+
+  await Promise.all([
+    db.collection("paymentOrders").updateMany(
+      paymentQuery,
+      updatePayment
+    ),
+
+    db.collection("paymentRecord").updateMany(
+      paymentQuery,
+      updatePayment
+    ),
+  ]);
 }
 
 // --------------------------------------------------
@@ -546,11 +899,9 @@ function successResponse(
   cancellationInfo,
   now
 ) {
-  const hasRefund = Boolean(refund.refundId);
-
   let message;
 
-  if (hasRefund) {
+  if (refund.refundId) {
     message =
       "Booking cancelled and refund initiated successfully.";
   } else if (
@@ -563,37 +914,46 @@ function successResponse(
       "Booking cancelled successfully. No refund was applicable.";
   }
 
-  return NextResponse.json({
-    success: true,
-    message,
-    bookingId,
-    status: "cancelled",
-    cancelledAt: now,
+  return NextResponse.json(
+    {
+      success: true,
+      message,
 
-    cancelledWithinTwoHours:
-      cancellationInfo.cancelledWithinTwoHours,
+      bookingId,
+      status: "cancelled",
+      cancelledAt: now,
 
-    elapsedMinutes:
-      cancellationInfo.elapsedMinutes,
+      cancelledWithinTwoHours:
+        cancellationInfo.cancelledWithinTwoHours,
 
-    cancellationWindow:
-      cancellationInfo.cancellationWindow,
+      elapsedMinutes:
+        cancellationInfo.elapsedMinutes,
 
-    refundEligible:
-      cancellationInfo.refundEligible,
+      cancellationWindow:
+        cancellationInfo.cancellationWindow,
 
-    refundStatus: refund.refundStatus,
-    refundId: refund.refundId,
-    refundAmount: refund.refundAmount,
+      refundEligible:
+        cancellationInfo.refundEligible,
 
-    refundInitiatedAt:
-      refund.refundInitiatedAt || null,
+      refundStatus: refund.refundStatus,
+      refundId: refund.refundId,
+      refundAmount: refund.refundAmount,
 
-    refundExpectedDays:
-      refund.refundExpectedDays || null,
+      refundInitiatedAt:
+        refund.refundInitiatedAt || null,
 
-    paymentStatus: refund.paymentStatus,
-  });
+      refundExpectedDays:
+        refund.refundExpectedDays || null,
+
+      paymentStatus: refund.paymentStatus,
+    },
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    }
+  );
 }
 
 // --------------------------------------------------
@@ -609,12 +969,7 @@ async function cancelDedicatedBooking({
   cancellationReason,
   now,
 }) {
-  const status = normalizeStatus(booking.status);
-
-  if (
-    BLOCKED_STATUSES.includes(status) ||
-    !isCancellable(status)
-  ) {
+  if (!isCancellable(booking.status)) {
     return jsonError(
       "This booking can no longer be cancelled.",
       409
@@ -642,15 +997,13 @@ async function cancelDedicatedBooking({
     return jsonError(error.message, 409);
   }
 
-  const bookingId = String(
-    booking._id ||
-    booking.bookingId ||
-    booking.bookingReference
-  );
+  const bookingId = String(booking._id);
 
+  // ATOMICALLY CLAIM BOOKING
   const claim = await bookings.updateOne(
     {
       _id: booking._id,
+
       $and: [
         { $or: ownerClauses },
         { status: booking.status },
@@ -675,7 +1028,8 @@ async function cancelDedicatedBooking({
   let refund = null;
 
   try {
-    if (cancellationInfo.cancelledWithinTwoHours) {
+    // REFUND ELIGIBILITY
+    if (cancellationInfo.refundEligible) {
       refund = await initiateRazorpayRefund(
         booking,
         now,
@@ -686,6 +1040,7 @@ async function cancelDedicatedBooking({
         refundStatus: "not-eligible",
         refundId: null,
         refundAmount: null,
+
         paymentStatus:
           booking.paymentStatus ||
           booking.payment?.status ||
@@ -693,14 +1048,17 @@ async function cancelDedicatedBooking({
       };
     }
 
+    // SAVE REFUND RECORDS
     await persistRefundRecords({
       db,
       booking,
       refund,
       now,
       cancellationReason,
+      cancelledBy,
     });
 
+    // FINALIZE BOOKING
     const result = await bookings.updateOne(
       {
         _id: booking._id,
@@ -709,6 +1067,7 @@ async function cancelDedicatedBooking({
       {
         $set: {
           status: "cancelled",
+
           cancelledBy,
           cancellationReason,
           cancelledAt: now,
@@ -726,10 +1085,8 @@ async function cancelDedicatedBooking({
           refundEligible:
             cancellationInfo.refundEligible,
 
-          paymentStatus:
-            refund.refundStatus === "completed" || refund.refundStatus === "initiated" || refund.refundId
-              ? "refunded"
-              : refund.paymentStatus,
+          paymentStatus: refund.paymentStatus,
+
           refundStatus: refund.refundStatus,
           refundId: refund.refundId,
           refundAmount: refund.refundAmount,
@@ -755,8 +1112,8 @@ async function cancelDedicatedBooking({
       );
 
       return jsonError(
-        "Refund was initiated, but booking status could not be updated. Please contact support with booking reference " +
-          bookingId,
+        "Refund was initiated, but booking status could not be updated. Contact support with booking reference " +
+          (booking.bookingReference || bookingId),
         500
       );
     }
@@ -768,6 +1125,7 @@ async function cancelDedicatedBooking({
       now
     );
   } catch (error) {
+    // Restore only if no refund was created.
     if (!refund?.refundId) {
       await bookings.updateOne(
         {
@@ -778,9 +1136,21 @@ async function cancelDedicatedBooking({
           $set: {
             status: booking.status,
           },
+
           $unset: {
             cancellationProcessingAt: "",
           },
+        }
+      );
+    } else {
+      // Keep processing state if a refund exists.
+      // Manual/webhook reconciliation is required.
+      console.error(
+        "Refund exists but cancellation needs reconciliation:",
+        {
+          bookingId,
+          refundId: refund.refundId,
+          error: error.message,
         }
       );
     }
@@ -795,6 +1165,7 @@ async function cancelDedicatedBooking({
 
 export async function POST(request) {
   try {
+    // AUTHENTICATION
     const secret =
       process.env.AUTH_SECRET ||
       process.env.NEXTAUTH_SECRET;
@@ -818,13 +1189,7 @@ export async function POST(request) {
       );
     }
 
-    if (!process.env.MONGODB) {
-      return jsonError(
-        "Database configuration is missing.",
-        500
-      );
-    }
-
+    // REQUEST BODY
     const body = await request.json().catch(() => ({}));
 
     const bookingId = String(
@@ -841,50 +1206,82 @@ export async function POST(request) {
       );
     }
 
-    const cancelledBy = String(body.cancelledBy || "patient")
-      .trim()
-      .toLowerCase();
-
-    const cancellationReason = String(
-      body.cancellationReason ||
-        (cancelledBy === "doctor" ? "Cancelled by doctor" : "Cancelled by patient")
+    // Never trust body.cancelledBy.
+    // The authenticated token determines the role.
+    const rawReason = String(
+      body.cancellationReason || ""
     ).trim();
 
-    const ownerClauses = buildUserQuery(token);
+    const cancellationReason = (
+      rawReason ||
+      "Cancelled by authenticated account"
+    ).slice(0, 500);
 
-    if (!ownerClauses.length) {
-      return jsonError(
-        "Unable to identify your account.",
-        400
-      );
-    }
-
+    // DATABASE
     const client = await clientPromise;
-    const db = client.db(process.env.MONGODB);
+
+    const db = client.db(
+      process.env.MONGODB || "rahul"
+    );
+
     const bookings = db.collection("bookings");
     const now = new Date();
 
+    // VERIFY ACCOUNT ACCESS
+    const access = await getBookingAccess({
+      db,
+      token,
+    });
+
+    if (access.error) {
+      return jsonError(
+        access.error,
+        access.status
+      );
+    }
+
+    // FIND BOOKING
     const booking = await bookings.findOne({
       $and: [
-        { $or: ownerClauses },
-        { $or: getIdentifierQuery(bookingId) },
+        {
+          $or: access.clauses,
+        },
+
+        {
+          $or: getIdentifierQuery(bookingId),
+        },
       ],
     });
 
     if (!booking) {
       return jsonError(
-        "Booking not found in the bookings collection, or you do not have permission to cancel it.",
+        "Booking not found, or you do not have permission to cancel it.",
         404
       );
     }
 
+    // VALIDATE CATEGORY
+    const category = normalizeStatus(booking.category);
+
+    if (!CATEGORY_COLLECTIONS[category]) {
+      return jsonError(
+        "This booking has an unsupported business category.",
+        409
+      );
+    }
+
+    // CANCEL
     return await cancelDedicatedBooking({
       db,
       bookings,
       booking,
-      ownerClauses,
-      cancelledBy,
+
+      ownerClauses: access.clauses,
+
+      cancelledBy: access.cancelledBy,
+
       cancellationReason,
+
       now,
     });
   } catch (error) {
@@ -900,7 +1297,12 @@ export async function POST(request) {
           error?.message ||
           "Failed to cancel booking.",
       },
-      { status: 500 }
+      {
+        status: 500,
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
     );
   }
 }

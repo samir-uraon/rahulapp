@@ -35,40 +35,62 @@ function jsonResponse(body, status = 200) {
 
 function normalizeId(value) {
   if (value === null || value === undefined) return "";
+
   if (value instanceof ObjectId) return value.toString();
+
   if (typeof value === "object") {
-    if (typeof value.toHexString === "function") return value.toHexString();
-    if (typeof value.$oid === "string") return value.$oid;
+    if (typeof value.toHexString === "function") {
+      return value.toHexString();
+    }
+
+    if (typeof value.$oid === "string") {
+      return value.$oid;
+    }
+
     return normalizeId(
-      value._id ?? value.id ?? value.teamMemberId ?? value.employeeId ?? ""
+      value._id ??
+      value.id ??
+      value.teamMemberId ??
+      value.employeeId ??
+      ""
     );
   }
+
   return String(value).trim();
 }
 
 function normalizeEmail(value) {
-  return typeof value === "string" ? value.trim().toLowerCase() : "";
+  return typeof value === "string"
+    ? value.trim().toLowerCase()
+    : "";
 }
 
 function getBusinessIds(business) {
   return [
-    normalizeId(business?.id),
-    normalizeId(business?._id),
-  ].filter(Boolean);
+    ...new Set(
+      [business?._id, business?.ownerId, business?.id]
+        .map(normalizeId)
+        .filter(Boolean)
+    ),
+  ];
 }
 
 function getAssignedBusinessIds(member) {
   const ids = [
     member?.clinicId,
     member?.storeId,
+    member?.ownerId,
     member?.businessId,
     member?.assignedClinicId,
     member?.assignedStoreId,
+    member?.assignedOwnerId,
     member?.assignedBusinessId,
     member?.clinic?._id,
     member?.clinic?.id,
     member?.store?._id,
     member?.store?.id,
+    member?.owner?._id,
+    member?.owner?.id,
     member?.business?._id,
     member?.business?.id,
   ];
@@ -76,9 +98,11 @@ function getAssignedBusinessIds(member) {
   const arrayFields = [
     member?.clinicIds,
     member?.storeIds,
+    member?.ownerIds,
     member?.businessIds,
     member?.assignedClinics,
     member?.assignedStores,
+    member?.assignedOwners,
     member?.assignedBusinesses,
   ];
 
@@ -91,12 +115,25 @@ function getAssignedBusinessIds(member) {
   return [...new Set(ids.map(normalizeId).filter(Boolean))];
 }
 
+function getOwnerName(business) {
+  return business?.ownerName || "";
+}
+
 function getBusinessName(business) {
   return (
+    business?.businessName ||
     business?.name ||
     business?.clinicName ||
     business?.storeName ||
-    business?.businessName ||
+    ""
+  );
+}
+
+function getBusinessAddress(business) {
+  return (
+    business?.address ||
+    business?.fullAddress ||
+    business?.location?.address ||
     ""
   );
 }
@@ -130,7 +167,9 @@ function parseTime(value) {
 
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
+
     hour %= 12;
+
     if (meridiem === "PM") {
       hour += 12;
     }
@@ -145,6 +184,7 @@ function isValidDateString(value) {
   if (typeof value !== "string") return false;
 
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
   if (!match) return false;
 
   const [year, month, day] = [
@@ -177,7 +217,8 @@ function normalizePriority(paymentOrder) {
     .toLowerCase();
 
   const isEmergency =
-    paymentOrder?.isEmergency === true || priority === "emergency";
+    paymentOrder?.isEmergency === true ||
+    priority === "emergency";
 
   if (isEmergency) return "emergency";
   if (priority === "elderly") return "elderly";
@@ -187,11 +228,16 @@ function normalizePriority(paymentOrder) {
 
 function sortQueue(items) {
   return [...items].sort((a, b) => {
-    const difference = priorityRank(a.priority) - priorityRank(b.priority);
+    const difference =
+      priorityRank(a.priority) - priorityRank(b.priority);
+
     if (difference !== 0) return difference;
 
-    const sequenceA = Number(a.sequence) || Number.MAX_SAFE_INTEGER;
-    const sequenceB = Number(b.sequence) || Number.MAX_SAFE_INTEGER;
+    const sequenceA =
+      Number(a.sequence) || Number.MAX_SAFE_INTEGER;
+
+    const sequenceB =
+      Number(b.sequence) || Number.MAX_SAFE_INTEGER;
 
     if (sequenceA !== sequenceB) {
       return sequenceA - sequenceB;
@@ -205,7 +251,9 @@ function sortQueue(items) {
 }
 
 function getScheduleDay(schedule, dayKey) {
-  if (!schedule || typeof schedule !== "object") return null;
+  if (!schedule || typeof schedule !== "object") {
+    return null;
+  }
 
   const matchingKey = Object.keys(schedule).find(
     (key) => key.toLowerCase() === dayKey.toLowerCase()
@@ -232,9 +280,14 @@ function getConfiguredSlot(provider, dateString, selectedSlot) {
   ];
 
   const dayKey =
-    dayNames[new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay()];
+    dayNames[
+      new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay()
+    ];
 
-  const scheduleDay = getScheduleDay(provider?.schedule, dayKey);
+  const scheduleDay = getScheduleDay(
+    provider?.schedule,
+    dayKey
+  );
 
   if (!scheduleDay || scheduleDay.active !== true) {
     return null;
@@ -247,7 +300,10 @@ function getConfiguredSlot(provider, dateString, selectedSlot) {
   const requestedOpen = parseTime(selectedSlot.open);
   const requestedClose = parseTime(selectedSlot.close);
 
-  if (requestedOpen === null || requestedClose === null) {
+  if (
+    requestedOpen === null ||
+    requestedClose === null
+  ) {
     return null;
   }
 
@@ -260,14 +316,21 @@ function getConfiguredSlot(provider, dateString, selectedSlot) {
   );
 }
 
-async function findBusiness(collection, businessId) {
-  const conditions = [{ id: businessId }, { _id: businessId }];
+async function findBusiness(collection, identifier) {
+  const conditions = [
+    { id: identifier },
+    { _id: identifier },
+    { ownerId: identifier },
+  ];
 
-  if (ObjectId.isValid(businessId)) {
-    conditions.push({ _id: new ObjectId(businessId) });
+  if (ObjectId.isValid(identifier)) {
+    const objectId = new ObjectId(identifier);
+    conditions.push({ _id: objectId }, { ownerId: objectId });
   }
 
-  return collection.findOne({ $or: conditions });
+  return collection.findOne({
+    $or: conditions,
+  });
 }
 
 async function findProvider(team, providerId, category) {
@@ -280,7 +343,9 @@ async function findProvider(team, providerId, category) {
     isActive: { $ne: false },
     $or: [
       { category },
-      ...(isClinic ? [{ category: { $exists: false } }] : []),
+      ...(isClinic
+        ? [{ category: { $exists: false } }]
+        : []),
     ],
   });
 }
@@ -290,9 +355,89 @@ function getCreatedBy(paymentOrder) {
 
   return {
     id: normalizeId(creator.id || paymentOrder?.userId),
-    role: String(creator.role || "customer").trim().toLowerCase(),
-    name: String(creator.name || "").trim(),
-    email: normalizeEmail(creator.email || paymentOrder?.userEmail),
+    role: String(
+      creator.role || "customer"
+    ).trim().toLowerCase(),
+    name: String(
+      creator.name || paymentOrder?.userName || ""
+    ).trim(),
+    email: normalizeEmail(
+      creator.email || paymentOrder?.userEmail
+    ),
+  };
+}
+
+function getAppointmentDetails(paymentOrder) {
+  const appointment = paymentOrder?.appointment || {};
+
+  // Supports both the new common structure and the old structure.
+  const date =
+    paymentOrder?.date ||
+    appointment.date ||
+    paymentOrder?.appointmentDate ||
+    "";
+
+  const time =
+    paymentOrder?.time ||
+    appointment.time ||
+    appointment.slot?.open ||
+    paymentOrder?.slot?.open ||
+    "";
+
+  const slot =
+    paymentOrder?.slot ||
+    appointment.slot ||
+    {};
+
+  const arrivalTime =
+    paymentOrder?.arrivalTime ??
+    appointment.arrivalTime ??
+    null;
+
+  return {
+    date,
+    time,
+    slot,
+    arrivalTime,
+  };
+}
+
+function getCustomerDetails(paymentOrder) {
+  const customer = paymentOrder?.customer || {};
+
+  return {
+    name: String(
+      customer.name ||
+      paymentOrder?.customerName ||
+      ""
+    ).trim(),
+
+    phone: String(
+      customer.phone ||
+      paymentOrder?.customerPhone ||
+      paymentOrder?.phone ||
+      ""
+    ).trim(),
+
+    bookingFor: String(
+      customer.bookingFor ||
+      customer.type ||
+      paymentOrder?.bookingFor ||
+      "self"
+    ).trim(),
+
+    age:
+      customer.age ??
+      paymentOrder?.customerAge ??
+      paymentOrder?.age ??
+      null,
+
+    gender: String(
+      customer.gender ||
+      paymentOrder?.customerGender ||
+      paymentOrder?.gender ||
+      ""
+    ).trim(),
   };
 }
 
@@ -303,10 +448,30 @@ async function savePaymentRecord(
     orderId,
     bookingReference,
     userId,
+    userName,
     userEmail,
     createdBy,
+    ownerId,
+    ownerName,
+    ownerEmail,
+    ownerPhone,
     businessId,
+    businessName,
+    address,
+    city,
+    pincode,
     providerId,
+    providerName,
+    customer,
+    serviceName,
+    duration,
+    date,
+    time,
+    slot,
+    priority,
+    isEmergency,
+    bookingType,
+    arrivalTime,
     isClinic,
     category,
     collection,
@@ -323,27 +488,64 @@ async function savePaymentRecord(
         paymentId,
         orderId,
         bookingReference,
+
         userId,
+        userName,
         userEmail,
-        createdBy: createdBy || {
-          id: userId,
-          role: "customer",
-          name: "",
-          email: userEmail,
-        },
+        createdBy,
+
+        ownerId,
+        ownerName,
+        ownerEmail,
+        ownerPhone,
+
         businessId,
+        businessName,
+        address,
+        city,
+        pincode,
+
         providerId,
+        providerName,
+
+        customer,
+        serviceName,
+        duration,
+
+        date,
+        time,
+        slot,
+
+        priority,
+        isEmergency,
+        bookingType,
+        arrivalTime,
+
         ...(isClinic
-          ? { clinicId: businessId, doctorId: providerId }
-          : { storeId: businessId, staffId: providerId }),
+          ? {
+              clinicId: businessId,
+              clinicName: businessName,
+              doctorId: providerId,
+              doctorName: providerName,
+            }
+          : {
+              storeId: businessId,
+              storeName: businessName,
+              staffId: providerId,
+              staffName: providerName,
+            }),
+
         category,
         collection,
+
         amount,
         currency,
+
         status: "captured",
         bookingStatus,
         updatedAt: now,
       },
+
       $setOnInsert: {
         createdAt: now,
       },
@@ -354,11 +556,17 @@ async function savePaymentRecord(
 
 /*
 - Emergency notification helper.
-- Calls /api/notifications/send only when invoked for an emergency booking.
+- Calls /api/notifications/send only for emergency bookings.
  */
 async function sendEmergencyNotification(
   request,
-  { providerId, doctorId, customerName, arrivalTime, bookingReference }
+  {
+    providerId,
+    doctorId,
+    customerName,
+    arrivalTime,
+    bookingReference,
+  }
 ) {
   try {
     const targetId = providerId || doctorId;
@@ -380,28 +588,35 @@ async function sendEmergencyNotification(
         : "as soon as possible";
 
     const message =
-      `Emergency patient ${customerName} will arrive ` +
-      `${arrivalMessage}. Please prepare for the patient's arrival.`;
+      `Emergency customer ${customerName} will arrive ` +
+      `${arrivalMessage}. Please prepare for their arrival.`;
 
-    const notificationUrl = new URL("/api/notifications/send", request.url);
+    const notificationUrl = new URL(
+      "/api/notifications/send",
+      request.url
+    );
+
     const cookie = request.headers.get("cookie");
 
-    const response = await fetch(notificationUrl.toString(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(cookie ? { Cookie: cookie } : {}),
-      },
-      cache: "no-store",
-      body: JSON.stringify({
-        doctorId: targetId,
-        providerId: targetId,
-        title: "Emergency Patient Arrival",
-        message,
-        url: "/doctor/dashboard",
-        dedupeKey: `emergency-${bookingReference}`,
-      }),
-    });
+    const response = await fetch(
+      notificationUrl.toString(),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+        cache: "no-store",
+        body: JSON.stringify({
+          doctorId: targetId,
+          providerId: targetId,
+          title: "Emergency Customer Arrival",
+          message,
+          url: "/doctor/dashboard",
+          dedupeKey: `emergency-${bookingReference}`,
+        }),
+      }
+    );
 
     const result = await response.json().catch(() => ({}));
 
@@ -429,7 +644,9 @@ export async function POST(request) {
   let lockAcquired = false;
 
   const releaseLock = async () => {
-    if (!db || !lockedOrderId || !lockAcquired) return;
+    if (!db || !lockedOrderId || !lockAcquired) {
+      return;
+    }
 
     await db.collection("paymentOrders").updateOne(
       {
@@ -453,9 +670,16 @@ export async function POST(request) {
   try {
     const keyId = process.env.RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
-    const authSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+    const authSecret =
+      process.env.AUTH_SECRET ||
+      process.env.NEXTAUTH_SECRET;
 
-    if (!keyId || !keySecret || !authSecret || !process.env.MONGODB) {
+    if (
+      !keyId ||
+      !keySecret ||
+      !authSecret ||
+      !process.env.MONGODB
+    ) {
       return jsonResponse(
         {
           success: false,
@@ -465,7 +689,10 @@ export async function POST(request) {
       );
     }
 
-    // 1. Authenticate the account that initiated payment.
+    // ---------------------------------------------
+    // 1. AUTHENTICATION
+    // ---------------------------------------------
+
     const token = await getToken({
       req: request,
       secret: authSecret,
@@ -481,7 +708,10 @@ export async function POST(request) {
       );
     }
 
-    const tokenUserId = normalizeId(token.id || token.sub);
+    const tokenUserId = normalizeId(
+      token.id || token.sub
+    );
+
     const tokenEmail = normalizeEmail(token.email);
 
     if (!tokenUserId && !tokenEmail) {
@@ -494,7 +724,10 @@ export async function POST(request) {
       );
     }
 
-    // 2. Validate the verification request.
+    // ---------------------------------------------
+    // 2. REQUEST BODY
+    // ---------------------------------------------
+
     let body;
 
     try {
@@ -530,16 +763,28 @@ export async function POST(request) {
       );
     }
 
-    // 3. Verify the Razorpay signature.
-    const expectedSignature = createHmac("sha256", keySecret)
+    // ---------------------------------------------
+    // 3. RAZORPAY SIGNATURE VERIFICATION
+    // ---------------------------------------------
+
+    const expectedSignature = createHmac(
+      "sha256",
+      keySecret
+    )
       .update(`${orderId}|${paymentId}`)
       .digest();
 
-    const receivedSignature = Buffer.from(signature, "hex");
+    const receivedSignature = Buffer.from(
+      signature,
+      "hex"
+    );
 
     if (
       expectedSignature.length !== receivedSignature.length ||
-      !timingSafeEqual(expectedSignature, receivedSignature)
+      !timingSafeEqual(
+        expectedSignature,
+        receivedSignature
+      )
     ) {
       return jsonResponse(
         {
@@ -550,7 +795,10 @@ export async function POST(request) {
       );
     }
 
-    // 4. Connect to MongoDB.
+    // ---------------------------------------------
+    // 4. DATABASE
+    // ---------------------------------------------
+
     const client = await clientPromise;
     db = client.db(process.env.MONGODB);
 
@@ -573,16 +821,25 @@ export async function POST(request) {
       );
     }
 
-    // 5. Validate ownership using the account that created the order.
+    // ---------------------------------------------
+    // 5. CHECK ORDER OWNERSHIP
+    // ---------------------------------------------
+
     const createdBy = getCreatedBy(paymentOrder);
-    const ownerId = createdBy.id;
-    const ownerEmail = createdBy.email;
+
+    const orderUserId = createdBy.id;
+    const orderUserName = createdBy.name;
+    const orderUserEmail = createdBy.email;
 
     const belongsById =
-      Boolean(tokenUserId) && Boolean(ownerId) && tokenUserId === ownerId;
+      Boolean(tokenUserId) &&
+      Boolean(orderUserId) &&
+      tokenUserId === orderUserId;
 
     const belongsByEmail =
-      Boolean(tokenEmail) && Boolean(ownerEmail) && tokenEmail === ownerEmail;
+      Boolean(tokenEmail) &&
+      Boolean(orderUserEmail) &&
+      tokenEmail === orderUserEmail;
 
     if (!belongsById && !belongsByEmail) {
       return jsonResponse(
@@ -594,7 +851,10 @@ export async function POST(request) {
       );
     }
 
-    const bookingReference = normalizeId(paymentOrder.reference);
+    const bookingReference = normalizeId(
+      paymentOrder.reference ||
+      paymentOrder.bookingReference
+    );
 
     if (!bookingReference) {
       return jsonResponse(
@@ -606,7 +866,10 @@ export async function POST(request) {
       );
     }
 
-    // 6. Verify payment status directly with Razorpay.
+    // ---------------------------------------------
+    // 6. VERIFY PAYMENT DIRECTLY WITH RAZORPAY
+    // ---------------------------------------------
+
     const razorpay = new Razorpay({
       key_id: keyId,
       key_secret: keySecret,
@@ -629,7 +892,13 @@ export async function POST(request) {
       );
     }
 
-    const category = String(paymentOrder.category || "clinic")
+    // ---------------------------------------------
+    // 7. COMMON BOOKING DETAILS
+    // ---------------------------------------------
+
+    const category = String(
+      paymentOrder.category || "clinic"
+    )
       .trim()
       .toLowerCase();
 
@@ -645,31 +914,21 @@ export async function POST(request) {
 
     const isClinic = category === "clinic";
     const collectionName = CATEGORY_COLLECTIONS[category];
+
     const now = new Date();
 
-    // 7. Read saved customer and appointment details.
-    const customer = paymentOrder.customer || {};
-    const appointment = paymentOrder.appointment || {};
-    const slot = appointment.slot || {};
+    // Supports flat and nested appointment structures.
+    const appointmentDetails = getAppointmentDetails(
+      paymentOrder
+    );
 
-    const customerName = String(
-      customer.name || paymentOrder.customerName || ""
-    ).trim();
+    const appointmentDate = appointmentDetails.date;
+    const appointmentTime = appointmentDetails.time;
+    const requestedSlot = appointmentDetails.slot;
 
-    const customerPhone = String(
-      customer.phone || paymentOrder.customerPhone || paymentOrder.phone || ""
-    ).trim();
+    const customer = getCustomerDetails(paymentOrder);
 
-    const bookingFor = String(
-      customer.bookingFor || customer.type || paymentOrder.bookingFor || "self"
-    ).trim();
-
-    const customerAge = customer.age ?? paymentOrder.age ?? null;
-
-    const customerGender = String(
-      customer.gender || paymentOrder.gender || ""
-    ).trim();
-
+    const customerName = customer.name;
     const priority = normalizePriority(paymentOrder);
     const isEmergency = priority === "emergency";
 
@@ -677,10 +936,25 @@ export async function POST(request) {
       paymentOrder.bookingType || "appointment"
     ).trim();
 
-    const arrivalTime =
-      appointment.arrivalTime ?? paymentOrder.arrivalTime ?? null;
+    const arrivalTime = appointmentDetails.arrivalTime;
 
-    // 8. Idempotency: do not create a duplicate booking.
+    const serviceName = String(
+      paymentOrder.serviceName ||
+      DEFAULT_SERVICE_NAMES[category] ||
+      "Appointment"
+    ).trim();
+
+    // Prefer the duration saved when the payment order was created.
+    const savedDuration = Number(
+      paymentOrder.duration ??
+      paymentOrder.serviceDuration ??
+      paymentOrder.consultationDuration
+    );
+
+    // ---------------------------------------------
+    // 8. IDEMPOTENCY: CHECK EXISTING BOOKING
+    // ---------------------------------------------
+
     const existingBooking = await bookings.findOne({
       $or: [
         { bookingReference },
@@ -690,12 +964,17 @@ export async function POST(request) {
     });
 
     if (existingBooking) {
-      const existingOwnerId = normalizeId(existingBooking.userId);
-      const existingOwnerEmail = normalizeEmail(existingBooking.userEmail);
+      const existingOrderUserId = normalizeId(
+        existingBooking.userId
+      );
+
+      const existingOrderUserEmail = normalizeEmail(
+        existingBooking.userEmail
+      );
 
       const sameOwner =
-        (ownerId && existingOwnerId === ownerId) ||
-        (ownerEmail && existingOwnerEmail === ownerEmail);
+        (orderUserId && existingOrderUserId === orderUserId) ||
+        (orderUserEmail && existingOrderUserEmail === orderUserEmail);
 
       if (!sameOwner) {
         return jsonResponse(
@@ -709,27 +988,65 @@ export async function POST(request) {
 
       const existingBusinessId = normalizeId(
         existingBooking.businessId ||
-          existingBooking.clinicId ||
-          existingBooking.storeId
+        existingBooking.clinicId ||
+        existingBooking.storeId
       );
+
+      const existingOwnerId = normalizeId(
+        existingBooking.ownerId || existingBusinessId
+      );
+
       const existingProviderId = normalizeId(
         existingBooking.providerId ||
-          existingBooking.doctorId ||
-          existingBooking.staffId
+        existingBooking.doctorId ||
+        existingBooking.staffId
       );
 
       await savePaymentRecord(paymentRecords, {
         paymentId,
         orderId,
         bookingReference: existingBooking.bookingReference,
-        userId: ownerId,
-        userEmail: ownerEmail,
+        userId: orderUserId,
+        userName: existingBooking.userName || orderUserName,
+        userEmail: orderUserEmail,
         createdBy,
+
+        ownerId: existingOwnerId,
+        ownerName: existingBooking.ownerName || paymentOrder.ownerName || "",
+        ownerEmail: existingBooking.ownerEmail || paymentOrder.ownerEmail || "",
+        ownerPhone: existingBooking.ownerPhone || paymentOrder.ownerPhone || "",
+
         businessId: existingBusinessId,
+        businessName: existingBooking.businessName || "",
+        address: existingBooking.address || "",
+        city: existingBooking.city || paymentOrder.city || "",
+        pincode: existingBooking.pincode || paymentOrder.pincode || "",
+
         providerId: existingProviderId,
+        providerName: existingBooking.providerName || "",
+
+        customer: existingBooking.customer || customer,
+        serviceName:
+          existingBooking.serviceName || serviceName,
+        duration:
+          existingBooking.duration ?? savedDuration,
+
+        date: existingBooking.date || appointmentDate,
+        time: existingBooking.time || appointmentTime,
+        slot: existingBooking.slot || requestedSlot,
+
+        priority: existingBooking.priority || priority,
+        isEmergency:
+          existingBooking.isEmergency ?? isEmergency,
+        bookingType:
+          existingBooking.bookingType || bookingType,
+        arrivalTime:
+          existingBooking.arrivalTime ?? arrivalTime,
+
         isClinic,
         category,
         collection: collectionName,
+
         amount: payment.amount,
         currency: payment.currency,
         bookingStatus: existingBooking.status || "booked",
@@ -756,18 +1073,26 @@ export async function POST(request) {
 
       let notificationResult = null;
 
-      if (isEmergency && ACTIVE_STATUSES.includes(existingBooking.status)) {
-        notificationResult = await sendEmergencyNotification(request, {
-          providerId: existingProviderId,
-          doctorId: existingProviderId,
-          customerName:
-            existingBooking.customerName ||
-            existingBooking.customer?.name ||
-            customerName,
-          arrivalTime: existingBooking.arrivalTime ?? arrivalTime,
-          bookingReference:
-            existingBooking.bookingReference || bookingReference,
-        });
+      if (
+        isEmergency &&
+        ACTIVE_STATUSES.includes(existingBooking.status)
+      ) {
+        notificationResult = await sendEmergencyNotification(
+          request,
+          {
+            providerId: existingProviderId,
+            doctorId: existingProviderId,
+            customerName:
+              existingBooking.customer?.name ||
+              existingBooking.customerName ||
+              customerName,
+            arrivalTime:
+              existingBooking.arrivalTime ?? arrivalTime,
+            bookingReference:
+              existingBooking.bookingReference ||
+              bookingReference,
+          }
+        );
       }
 
       return jsonResponse({
@@ -781,21 +1106,34 @@ export async function POST(request) {
       });
     }
 
-    // 9. Acquire a verification lock for this payment order.
-    const staleLockBefore = new Date(Date.now() - 2 * 60 * 1000);
+    // ---------------------------------------------
+    // 9. VERIFICATION LOCK
+    // ---------------------------------------------
+
+    const staleLockBefore = new Date(
+      Date.now() - 2 * 60 * 1000
+    );
 
     const lockResult = await orders.updateOne(
       {
         _id: paymentOrder._id,
         $or: [
-          { status: { $in: ["pending", "created"] } },
           {
-            status: "verifying",
-            verificationStartedAt: { $lt: staleLockBefore },
+            status: {
+              $in: ["pending", "created"],
+            },
           },
           {
             status: "verifying",
-            verificationStartedAt: { $exists: false },
+            verificationStartedAt: {
+              $lt: staleLockBefore,
+            },
+          },
+          {
+            status: "verifying",
+            verificationStartedAt: {
+              $exists: false,
+            },
           },
         ],
       },
@@ -819,29 +1157,41 @@ export async function POST(request) {
 
       if (
         retryBooking &&
-        ((ownerId && normalizeId(retryBooking.userId) === ownerId) ||
-          (ownerEmail && normalizeEmail(retryBooking.userEmail) === ownerEmail))
+        (
+          (orderUserId &&
+            normalizeId(retryBooking.userId) === orderUserId) ||
+          (orderUserEmail &&
+            normalizeEmail(retryBooking.userEmail) === orderUserEmail)
+        )
       ) {
         let notificationResult = null;
 
-        if (isEmergency && ACTIVE_STATUSES.includes(retryBooking.status)) {
+        if (
+          isEmergency &&
+          ACTIVE_STATUSES.includes(retryBooking.status)
+        ) {
           const retryProviderId = normalizeId(
             retryBooking.providerId ||
-              retryBooking.doctorId ||
-              retryBooking.staffId
+            retryBooking.doctorId ||
+            retryBooking.staffId
           );
 
-          notificationResult = await sendEmergencyNotification(request, {
-            providerId: retryProviderId,
-            doctorId: retryProviderId,
-            customerName:
-              retryBooking.customerName ||
-              retryBooking.customer?.name ||
-              customerName,
-            arrivalTime: retryBooking.arrivalTime ?? arrivalTime,
-            bookingReference:
-              retryBooking.bookingReference || bookingReference,
-          });
+          notificationResult = await sendEmergencyNotification(
+            request,
+            {
+              providerId: retryProviderId,
+              doctorId: retryProviderId,
+              customerName:
+                retryBooking.customer?.name ||
+                retryBooking.customerName ||
+                customerName,
+              arrivalTime:
+                retryBooking.arrivalTime ?? arrivalTime,
+              bookingReference:
+                retryBooking.bookingReference ||
+                bookingReference,
+            }
+          );
         }
 
         return jsonResponse({
@@ -868,24 +1218,29 @@ export async function POST(request) {
     lockedOrderId = paymentOrder._id;
     lockAcquired = true;
 
-    // 10. Validate saved appointment details.
-    const businessId = normalizeId(
+    // ---------------------------------------------
+    // 10. VALIDATE SAVED BOOKING DETAILS
+    // ---------------------------------------------
+
+    const lookupBusinessId = normalizeId(
       paymentOrder.businessId ||
-        paymentOrder.clinicId ||
-        paymentOrder.storeId
+      paymentOrder.ownerId ||
+      paymentOrder.clinicId ||
+      paymentOrder.storeId
     );
+
     const providerId = normalizeId(
       paymentOrder.providerId ||
-        paymentOrder.doctorId ||
-        paymentOrder.staffId
+      paymentOrder.doctorId ||
+      paymentOrder.staffId
     );
 
     if (
-      !businessId ||
+      !lookupBusinessId ||
       !ObjectId.isValid(providerId) ||
-      !isValidDateString(appointment.date) ||
-      !slot.open ||
-      !slot.close ||
+      !isValidDateString(appointmentDate) ||
+      !requestedSlot?.open ||
+      !requestedSlot?.close ||
       !customerName
     ) {
       await releaseLock();
@@ -899,9 +1254,16 @@ export async function POST(request) {
       );
     }
 
-    // 11. Find the business (clinic / salon / parlour / diagnostic).
+    // ---------------------------------------------
+    // 11. FIND BUSINESS / OWNER
+    // ---------------------------------------------
+
     const businesses = db.collection(collectionName);
-    const business = await findBusiness(businesses, businessId);
+
+    const business = await findBusiness(
+      businesses,
+      lookupBusinessId
+    );
 
     if (!business) {
       await releaseLock();
@@ -916,13 +1278,33 @@ export async function POST(request) {
     }
 
     const businessIds = getBusinessIds(business);
+    const resolvedOwnerId = normalizeId(business.ownerId || business._id);
+    const resolvedOwnerName = getOwnerName(business);
+    const resolvedOwnerEmail = normalizeEmail(business.ownerEmail || business.email);
+    const resolvedOwnerPhone = business.phone || "";
+    const resolvedBusinessId = normalizeId(business._id);
+    const resolvedBusinessName = getBusinessName(business);
+    const resolvedBusinessAddress = getBusinessAddress(business);
+    const resolvedCity = business.city || "";
+    const resolvedPincode = business.pincode || "";
 
-    // 12. Validate provider membership in the business.
+    // ---------------------------------------------
+    // 12. VALIDATE PROVIDER MEMBERSHIP
+    // ---------------------------------------------
+
     const rawProviderList = [
-      ...(Array.isArray(business.doctors) ? business.doctors : []),
-      ...(Array.isArray(business.staff) ? business.staff : []),
-      ...(Array.isArray(business.team) ? business.team : []),
-      ...(Array.isArray(business.members) ? business.members : []),
+      ...(Array.isArray(business.doctors)
+        ? business.doctors
+        : []),
+      ...(Array.isArray(business.staff)
+        ? business.staff
+        : []),
+      ...(Array.isArray(business.team)
+        ? business.team
+        : []),
+      ...(Array.isArray(business.members)
+        ? business.members
+        : []),
     ];
 
     const linkedProviderIds = rawProviderList
@@ -938,14 +1320,22 @@ export async function POST(request) {
       return jsonResponse(
         {
           success: false,
-          message: "This specialist is not assigned to the selected business.",
+          message:
+            "This specialist is not assigned to the selected business.",
         },
         404
       );
     }
 
-    // 13. Fetch provider by MongoDB ObjectId.
-    const provider = await findProvider(team, providerId, category);
+    // ---------------------------------------------
+    // 13. FETCH PROVIDER
+    // ---------------------------------------------
+
+    const provider = await findProvider(
+      team,
+      providerId,
+      category
+    );
 
     if (!provider) {
       await releaseLock();
@@ -959,11 +1349,14 @@ export async function POST(request) {
       );
     }
 
-    const providerAssignedIds = getAssignedBusinessIds(provider);
+    const providerAssignedIds =
+      getAssignedBusinessIds(provider);
 
     if (
       providerAssignedIds.length > 0 &&
-      !providerAssignedIds.some((id) => businessIds.includes(id))
+      !providerAssignedIds.some((id) =>
+        businessIds.includes(id)
+      )
     ) {
       await releaseLock();
 
@@ -976,15 +1369,22 @@ export async function POST(request) {
       );
     }
 
-    // 14. Validate the slot against the provider's current schedule.
-    const configuredSlot = getConfiguredSlot(provider, appointment.date, slot);
+    // ---------------------------------------------
+    // 14. VALIDATE SAVED SLOT
+    // ---------------------------------------------
+
+    const configuredSlot = getConfiguredSlot(
+      provider,
+      appointmentDate,
+      requestedSlot
+    );
 
     if (!configuredSlot) {
       console.error("Verification slot mismatch:", {
         providerId,
         category,
-        appointmentDate: appointment.date,
-        requestedSlot: slot,
+        appointmentDate,
+        requestedSlot,
         savedSchedule: provider.schedule,
       });
 
@@ -993,37 +1393,53 @@ export async function POST(request) {
       return jsonResponse(
         {
           success: false,
-          message: "The selected appointment slot is no longer available.",
+          message:
+            "The selected appointment slot is no longer available.",
         },
         409
       );
     }
 
-    const rawDuration = Number(
+    // Prefer duration saved in paymentOrders.
+    const providerDuration = Number(
       provider.duration ??
-        provider.checkupDuration ??
-        provider.serviceDuration ??
-        provider.slotDuration ??
-        (isClinic ? NaN : 15)
+      provider.checkupDuration ??
+      provider.serviceDuration ??
+      provider.slotDuration ??
+      (category === "clinic" ? NaN : 15)
     );
 
-    if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+    const duration = Number.isFinite(savedDuration) &&
+      savedDuration > 0
+      ? savedDuration
+      : providerDuration;
+
+    if (
+      !Number.isFinite(duration) ||
+      duration <= 0 ||
+      duration > 1440
+    ) {
       await releaseLock();
 
       return jsonResponse(
         {
           success: false,
-          message: "A valid consultation or service duration is not configured.",
+          message:
+            "A valid service duration is not configured.",
         },
         409
       );
     }
 
-    // 15. Load the active queue for this exact slot.
+    // ---------------------------------------------
+    // 15. LOAD ACTIVE QUEUE
+    // ---------------------------------------------
+
     const queueFilter = {
       $and: [
         {
           $or: [
+            { ownerId: { $in: businessIds } },
             { businessId: { $in: businessIds } },
             { clinicId: { $in: businessIds } },
             { storeId: { $in: businessIds } },
@@ -1036,14 +1452,21 @@ export async function POST(request) {
             { staffId: providerId },
           ],
         },
-        { date: appointment.date },
+        { date: appointmentDate },
         { "slot.open": configuredSlot.open },
         { "slot.close": configuredSlot.close },
-        { status: { $in: ACTIVE_STATUSES } },
+        {
+          status: {
+            $in: ACTIVE_STATUSES,
+          },
+        },
       ],
     };
 
-    const queue = sortQueue(await bookings.find(queueFilter).toArray());
+    const queue = sortQueue(
+      await bookings.find(queueFilter).toArray()
+    );
+
     const capacity = Number(configuredSlot.capacity);
 
     if (
@@ -1057,14 +1480,42 @@ export async function POST(request) {
         paymentId,
         orderId,
         bookingReference,
-        userId: ownerId,
-        userEmail: ownerEmail,
+        userId: orderUserId,
+        userName: orderUserName,
+        userEmail: orderUserEmail,
         createdBy,
-        businessId,
+
+        ownerId: resolvedOwnerId,
+        ownerName: resolvedOwnerName,
+        ownerEmail: resolvedOwnerEmail,
+        ownerPhone: resolvedOwnerPhone,
+
+        businessId: resolvedBusinessId,
+        businessName: resolvedBusinessName,
+        address: resolvedBusinessAddress,
+        city: resolvedCity,
+        pincode: resolvedPincode,
+
         providerId,
+        providerName: getProviderName(provider),
+
+        customer,
+        serviceName,
+        duration,
+
+        date: appointmentDate,
+        time: appointmentTime,
+        slot: requestedSlot,
+
+        priority,
+        isEmergency,
+        bookingType,
+        arrivalTime,
+
         isClinic,
         category,
         collection: collectionName,
+
         amount: payment.amount,
         currency: payment.currency,
         bookingStatus: "capacity_conflict",
@@ -1102,94 +1553,111 @@ export async function POST(request) {
       );
     }
 
-    // 16. Generate the next queue token.
+    // ---------------------------------------------
+    // 16. GENERATE QUEUE TOKEN
+    // ---------------------------------------------
+
     const sequence =
-      Math.max(0, ...queue.map((item) => Number(item.sequence) || 0)) + 1;
+      Math.max(
+        0,
+        ...queue.map(
+          (item) => Number(item.sequence) || 0
+        )
+      ) + 1;
 
     const bookingNow = new Date();
-    const resolvedBusinessName = getBusinessName(business);
-    const resolvedProviderName = getProviderName(provider);
 
-    const customerData = {
-      name: customerName,
-      phone: customerPhone,
-      bookingFor,
-      age: customerAge,
-      gender: customerGender,
+    const resolvedProviderName =
+      getProviderName(provider);
+
+    // ---------------------------------------------
+    // 17. BUILD COMMON BOOKING DOCUMENT
+    // ---------------------------------------------
+
+    const bookingSlot = {
+      open: configuredSlot.open,
+      close: configuredSlot.close,
+
+      ...(configuredSlot.checkupStartTime
+        ? {
+            checkupStartTime:
+              configuredSlot.checkupStartTime,
+          }
+        : requestedSlot.checkupStartTime
+          ? {
+              checkupStartTime:
+                requestedSlot.checkupStartTime,
+            }
+          : {}),
     };
 
-    // 17. Create booking.
     const booking = {
+      // Booking identification
       bookingReference,
 
       token: `A${String(sequence).padStart(3, "0")}`,
       sequence,
 
-      userId: ownerId,
-      userEmail: ownerEmail,
-
+      // Account that created the booking
+      userId: orderUserId,
+      userName: orderUserName,
+      userEmail: orderUserEmail,
       createdBy,
 
-      businessId,
-      businessName: resolvedBusinessName,
-      ...(isClinic
-        ? {
-            clinicId: businessId,
-            clinicName: resolvedBusinessName,
-          }
-        : {
-            storeId: businessId,
-            storeName: resolvedBusinessName,
-            clinicId: businessId,
-            clinicName: resolvedBusinessName,
-          }),
+      // Common owner & business details
+      ownerId: resolvedOwnerId,
+      ownerName: resolvedOwnerName,
+      ownerEmail: resolvedOwnerEmail,
+      ownerPhone: resolvedOwnerPhone,
 
-      address: business.address || "",
+      businessId: resolvedBusinessId,
+      businessName: resolvedBusinessName,
+      address: resolvedBusinessAddress,
+      city: resolvedCity,
+      pincode: resolvedPincode,
 
       category,
       collection: collectionName,
 
-      providerId,
-      providerName: resolvedProviderName,
+      // Compatibility fields for existing code
       ...(isClinic
         ? {
+            clinicId: resolvedBusinessId,
+            clinicName: resolvedBusinessName,
             doctorId: providerId,
             doctorName: resolvedProviderName,
           }
         : {
+            storeId: resolvedBusinessId,
+            storeName: resolvedBusinessName,
             staffId: providerId,
             staffName: resolvedProviderName,
-            doctorId: providerId,
-            doctorName: resolvedProviderName,
           }),
 
-      duration: rawDuration,
+      // Common provider details
+      providerId,
+      providerName: resolvedProviderName,
 
-      serviceName:
-        paymentOrder.serviceName ||
-        DEFAULT_SERVICE_NAMES[category] ||
-        "Appointment",
-      date: appointment.date,
-      time: appointment.time || configuredSlot.open,
+      // Service details
+      serviceName,
+      duration,
 
-      slot: {
-        open: configuredSlot.open,
-        close: configuredSlot.close,
-        ...(configuredSlot.checkupStartTime
-          ? { checkupStartTime: configuredSlot.checkupStartTime }
-          : slot.checkupStartTime
-            ? { checkupStartTime: slot.checkupStartTime }
-            : {}),
-      },
+      // Appointment details
+      date: appointmentDate,
+      time: appointmentTime || configuredSlot.open,
+      slot: bookingSlot,
 
-      customer: customerData,
+      // Customer details
+      customer,
 
-      customerName,
-      customerPhone,
-      bookingFor,
-      customerAge,
-      customerGender,
+      // Compatibility fields
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      bookingFor: customer.bookingFor,
+      customerAge: customer.age,
+      customerGender: customer.gender,
 
+      // Queue details
       priority,
       isEmergency,
       bookingType,
@@ -1198,6 +1666,7 @@ export async function POST(request) {
       status: "waiting",
       paymentStatus: "paid",
 
+      // Payment details
       razorpayOrderId: orderId,
       paymentId,
       amount: payment.amount,
@@ -1207,7 +1676,10 @@ export async function POST(request) {
       updatedAt: bookingNow,
     };
 
-    // 18. Insert booking.
+    // ---------------------------------------------
+    // 18. INSERT BOOKING
+    // ---------------------------------------------
+
     const bookingInsert = await bookings.insertOne(booking);
 
     const savedBooking = {
@@ -1215,26 +1687,61 @@ export async function POST(request) {
       _id: bookingInsert.insertedId,
     };
 
-    // 19. Record captured payment.
+    // ---------------------------------------------
+    // 19. SAVE CAPTURED PAYMENT RECORD
+    // ---------------------------------------------
+
     await savePaymentRecord(paymentRecords, {
       paymentId,
       orderId,
       bookingReference,
-      userId: ownerId,
-      userEmail: ownerEmail,
+
+      userId: orderUserId,
+      userName: orderUserName,
+      userEmail: orderUserEmail,
       createdBy,
-      businessId,
+
+      ownerId: resolvedOwnerId,
+      ownerName: resolvedOwnerName,
+      ownerEmail: resolvedOwnerEmail,
+      ownerPhone: resolvedOwnerPhone,
+
+      businessId: resolvedBusinessId,
+      businessName: resolvedBusinessName,
+      address: resolvedBusinessAddress,
+      city: resolvedCity,
+      pincode: resolvedPincode,
+
       providerId,
+      providerName: resolvedProviderName,
+
+      customer,
+      serviceName,
+      duration,
+
+      date: appointmentDate,
+      time: appointmentTime || configuredSlot.open,
+      slot: bookingSlot,
+
+      priority,
+      isEmergency,
+      bookingType,
+      arrivalTime,
+
       isClinic,
       category,
       collection: collectionName,
+
       amount: payment.amount,
       currency: payment.currency,
       bookingStatus: "booked",
       now: bookingNow,
     });
 
-    // 20. Mark order as paid.
+    // ---------------------------------------------
+    // 20. MARK PAYMENT ORDER AS PAID
+    // ---------------------------------------------
+
     await orders.updateOne(
       { _id: paymentOrder._id },
       {
@@ -1244,8 +1751,10 @@ export async function POST(request) {
           bookingStatus: "booked",
           razorpayPaymentId: paymentId,
           bookingReference,
+
           category,
           collection: collectionName,
+
           paidAt: bookingNow,
           updatedAt: bookingNow,
         },
@@ -1255,33 +1764,48 @@ export async function POST(request) {
       }
     );
 
-    // 21. Send notification only for emergency bookings.
+    // ---------------------------------------------
+    // 21. EMERGENCY NOTIFICATION
+    // ---------------------------------------------
+
     let notificationResult = null;
 
     if (isEmergency) {
-      notificationResult = await sendEmergencyNotification(request, {
-        providerId,
-        doctorId: providerId,
-        customerName,
-        arrivalTime,
-        bookingReference,
-      });
+      notificationResult = await sendEmergencyNotification(
+        request,
+        {
+          providerId,
+          doctorId: providerId,
+          customerName,
+          arrivalTime,
+          bookingReference,
+        }
+      );
     }
 
-    // 22. Release verification lock.
+    // ---------------------------------------------
+    // 22. RELEASE LOCK
+    // ---------------------------------------------
+
     lockAcquired = false;
 
     return jsonResponse({
       success: true,
       message: "Payment verified and booking confirmed.",
+
       notificationSent:
         notificationResult?.success === true &&
         notificationResult?.pushSent > 0,
+
       notificationResult,
+
       booking: savedBooking,
     });
   } catch (error) {
-    console.error("Payment verification error:", error?.message || error);
+    console.error(
+      "Payment verification error:",
+      error?.message || error
+    );
 
     if (db && lockedOrderId && lockAcquired) {
       try {
@@ -1303,7 +1827,10 @@ export async function POST(request) {
 
         lockAcquired = false;
       } catch (resetError) {
-        console.error("Failed to reset verification lock:", resetError);
+        console.error(
+          "Failed to reset verification lock:",
+          resetError
+        );
       }
     }
 

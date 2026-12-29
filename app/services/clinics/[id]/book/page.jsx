@@ -464,13 +464,24 @@ export default function BookingPage() {
   const [bookingsError, setBookingsError] = useState("");
   const [bookingRefreshKey, setBookingRefreshKey] = useState(0);
 
-  const [customerName, setCustomerName] = useState(session?.user?.name || "");
+  // Account holder and appointment patient are separate identities.
+  const [accountProfile, setAccountProfile] = useState({
+    userId: session?.user?.id || session?.user?._id || session?.user?.userId || "",
+    username: session?.user?.username || session?.user?.email || "",
+    name: session?.user?.name || session?.user?.fullName || "",
+    phone: session?.user?.phone || session?.user?.mobile || "",
+    age: session?.user?.age != null ? String(session.user.age) : "",
+    gender: session?.user?.gender || "Male",
+  });
+  const [patientName, setPatientName] = useState(session?.user?.name || "");
   const [phone, setPhone] = useState(
     session?.user?.phone || session?.user?.mobile || ""
   );
   const [bookingFor, setBookingFor] = useState("self");
-  const [age, setAge] = useState("");
-  const [gender, setGender] = useState("Male");
+  const [age, setAge] = useState(
+    session?.user?.age != null ? String(session.user.age) : ""
+  );
+  const [gender, setGender] = useState(session?.user?.gender || "Male");
 
   const [appointmentDate, setAppointmentDate] = useState(
     () => getIndiaDateTime().date
@@ -503,20 +514,27 @@ export default function BookingPage() {
         const profile = data.profile || data.user || data;
         if (cancelled) return;
 
-        setCustomerName(
-          (previous) => previous || profile.name || profile.fullName || ""
-        );
-        setAge((previous) =>
-          previous !== ""
-            ? previous
-            : profile.age != null
-            ? String(profile.age)
-            : ""
-        );
-        setGender(profile.gender || "Male");
-        setPhone(
-          (previous) => previous || profile.phone || profile.mobile || ""
-        );
+        const savedProfile = {
+          userId:
+            session?.user?.id || session?.user?._id || session?.user?.userId ||
+            profile._id || profile.id || "",
+          username:
+            session?.user?.username || session?.user?.email ||
+            profile.username || profile.email || "",
+          name: profile.name || profile.fullName || session?.user?.name || "",
+          phone: profile.phone || profile.mobile || session?.user?.phone || session?.user?.mobile || "",
+          age: profile.age != null ? String(profile.age) : "",
+          gender: profile.gender || "Male",
+        };
+        setAccountProfile(savedProfile);
+
+        // Only prefill patient fields while booking for the account holder.
+        if (bookingFor === "self") {
+          setPatientName(savedProfile.name);
+          setPhone(savedProfile.phone);
+          setAge(savedProfile.age);
+          setGender(savedProfile.gender);
+        }
       } catch (err) {
         console.error("Profile loading failed:", err);
       }
@@ -529,7 +547,7 @@ export default function BookingPage() {
     return () => {
       cancelled = true;
     };
-  }, [status]);
+  }, [status, bookingFor, session]);
 
   // Load business details across all categories.
   useEffect(() => {
@@ -851,7 +869,7 @@ export default function BookingPage() {
       return false;
     }
 
-    if (!customerName.trim()) {
+    if (!patientName.trim()) {
       setError(`Please enter the ${labels.customer.toLowerCase()} name.`);
       return false;
     }
@@ -1058,6 +1076,7 @@ export default function BookingPage() {
         category,
         businessId: String(businessId),
         providerId: normalizedProviderId,
+         serviceName: "General Consultation",
         ...(isClinic
           ? {
               clinicId: String(clinicId),
@@ -1067,9 +1086,22 @@ export default function BookingPage() {
               storeId: String(storeId),
               staffId: normalizedProviderId,
             }),
-        customerName: customerName.trim(),
-        phone: normalizedPhone,
+        // Account owner: always the authenticated Zeriy user.
+        // The API must independently derive these identity fields from the server session.
+        bookedByUserId: accountProfile.userId,
+        bookedByUsername: accountProfile.username,
+        bookedByName: accountProfile.name,
+
+        // Patient/customer: the person receiving the appointment.
         bookingFor,
+        patientName: patientName.trim(),
+        patientPhone: normalizedPhone,
+        patientAge: Number(age),
+        patientGender: gender,
+
+        // Backward-compatible aliases for existing booking/payment handlers.
+        customerName: patientName.trim(),
+        phone: normalizedPhone,
         age: Number(age),
         gender,
         appointmentDate,
@@ -1127,7 +1159,7 @@ export default function BookingPage() {
         }`,
         order_id: orderData.orderId,
         prefill: {
-          name: customerName.trim(),
+          name: patientName.trim(),
           email: session?.user?.email || "",
           contact: normalizedPhone,
         },
@@ -1261,7 +1293,7 @@ export default function BookingPage() {
     .join(", ");
 
   return (
-    <main className="min-h-screen bg-gray-50">
+    <main className="min-h-screen bg-gray-50 pt-24 sm:pt-28">
       <Header showBack={false} />
 
       <section className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-10">
@@ -1451,7 +1483,7 @@ export default function BookingPage() {
           </div>
         </div>
 
-        {/* Customer / Patient Details Form */}
+        {/* Patient Details Form (separate from logged-in account holder) */}
         <div className="mt-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
           <h2 className="flex items-center gap-2 text-base font-bold text-gray-900">
             <User className="h-5 w-5 text-indigo-600" />
@@ -1467,7 +1499,21 @@ export default function BookingPage() {
               <button
                 key={option.id}
                 type="button"
-                onClick={() => setBookingFor(option.id)}
+                onClick={() => {
+                  setBookingFor(option.id);
+                  if (option.id === "self") {
+                    setPatientName(accountProfile.name || "");
+                    setPhone(accountProfile.phone || "");
+                    setAge(accountProfile.age || "");
+                    setGender(accountProfile.gender || "Male");
+                  } else {
+                    setPatientName("");
+                    setPhone("");
+                    setAge("");
+                    setGender("Male");
+                  }
+                  setError("");
+                }}
                 className={`flex-1 rounded-xl border py-2.5 text-xs font-semibold transition sm:text-sm ${
                   bookingFor === option.id
                     ? "border-indigo-600 bg-indigo-600 text-white"
@@ -1486,8 +1532,8 @@ export default function BookingPage() {
               </label>
               <input
                 type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
+                value={patientName}
+                onChange={(e) => setPatientName(e.target.value)}
                 placeholder={`Enter ${labels.customer.toLowerCase()} full name`}
                 className="mt-1.5 w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600"
               />

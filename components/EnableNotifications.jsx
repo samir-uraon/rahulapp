@@ -1,9 +1,8 @@
-
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { Bell, LoaderCircle, CheckCircle } from "lucide-react";
+import { Bell, BellOff, LoaderCircle } from "lucide-react";
 
 function urlBase64ToUint8Array(base64String) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -14,9 +13,7 @@ function urlBase64ToUint8Array(base64String) {
 
   const rawData = window.atob(base64);
 
-  return Uint8Array.from(rawData, (char) =>
-    char.charCodeAt(0)
-  );
+  return Uint8Array.from(rawData, (char) => char.charCodeAt(0));
 }
 
 function arrayBufferToBase64Url(buffer) {
@@ -27,7 +24,8 @@ function arrayBufferToBase64Url(buffer) {
     binary += String.fromCharCode(byte);
   });
 
-  return window.btoa(binary)
+  return window
+    .btoa(binary)
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
@@ -36,8 +34,7 @@ function arrayBufferToBase64Url(buffer) {
 function isIOSDevice() {
   return (
     /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" &&
-      navigator.maxTouchPoints > 1)
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
   );
 }
 
@@ -126,24 +123,24 @@ export default function EnableNotifications({
   webPushEnabled = false,
   expoPushEnabled = false,
   updateSession,
+  compact = false,
 }) {
   const { data: session, status, update } = useSession();
 
+  const [isNativeApp, setIsNativeApp] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [webEnabled, setWebEnabled] = useState(
-    Boolean(webPushEnabled)
-  );
-  const [expoEnabled, setExpoEnabled] = useState(
-    Boolean(expoPushEnabled)
-  );
+  const [webEnabled, setWebEnabled] = useState(Boolean(webPushEnabled));
+  const [expoEnabled, setExpoEnabled] = useState(Boolean(expoPushEnabled));
   const [message, setMessage] = useState("");
 
   const syncSession = updateSession || update;
 
-  // Detect native Expo WebView.
-  const isNativeApp =
-    typeof window !== "undefined" &&
-    typeof window.ReactNativeWebView?.postMessage === "function";
+  // Hydration-safe native Expo WebView detection.
+  useEffect(() => {
+    setIsNativeApp(
+      typeof window.ReactNativeWebView?.postMessage === "function"
+    );
+  }, []);
 
   // Device-specific notification setting.
   const enabled = isNativeApp ? expoEnabled : webEnabled;
@@ -177,45 +174,35 @@ export default function EnableNotifications({
   async function enableNativeNotifications() {
     const token = await requestNativePushToken();
 
-    const response = await fetch(
-      "/api/notifications/native-subscribe",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify({ token }),
-      }
-    );
+    const response = await fetch("/api/notifications/native-subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify({ token }),
+    });
 
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok || !data.success) {
-      throw new Error(
-        data.message || "Unable to save Expo push token."
-      );
+      throw new Error(data.message || "Unable to save Expo push token.");
     }
 
     setExpoEnabled(true);
-
     await updateServerSession("expoPushEnabled", true);
-
     setMessage("Mobile notifications enabled successfully!");
   }
 
   async function disableNativeNotifications() {
     const token = await requestNativePushToken();
 
-    const response = await fetch(
-      "/api/notifications/native-subscribe",
-      {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify({ token }),
-      }
-    );
+    const response = await fetch("/api/notifications/native-subscribe", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify({ token }),
+    });
 
     const data = await response.json().catch(() => ({}));
 
@@ -226,9 +213,7 @@ export default function EnableNotifications({
     }
 
     setExpoEnabled(false);
-
     await updateServerSession("expoPushEnabled", false);
-
     setMessage("Mobile notifications disabled successfully!");
   }
 
@@ -243,15 +228,13 @@ export default function EnableNotifications({
       throw new Error(unsupported);
     }
 
-    const publicKey =
-      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
 
     if (!publicKey) {
       throw new Error("VAPID public key is missing.");
     }
 
-    const applicationServerKey =
-      urlBase64ToUint8Array(publicKey);
+    const applicationServerKey = urlBase64ToUint8Array(publicKey);
 
     let permission = Notification.permission;
 
@@ -267,19 +250,16 @@ export default function EnableNotifications({
       );
     }
 
-    const registration =
-      await navigator.serviceWorker.register("/sw.js", {
-        scope: "/",
-      });
+    const registration = await navigator.serviceWorker.register("/sw.js", {
+      scope: "/",
+    });
 
     await navigator.serviceWorker.ready;
 
-    let subscription =
-      await registration.pushManager.getSubscription();
+    let subscription = await registration.pushManager.getSubscription();
 
     if (subscription) {
-      const existingKey =
-        subscription.options?.applicationServerKey;
+      const existingKey = subscription.options?.applicationServerKey;
 
       const existingPublicKey = existingKey
         ? arrayBufferToBase64Url(existingKey)
@@ -288,10 +268,7 @@ export default function EnableNotifications({
       const normalizedPublicKey =
         arrayBufferToBase64Url(applicationServerKey);
 
-      if (
-        existingPublicKey &&
-        existingPublicKey !== normalizedPublicKey
-      ) {
+      if (existingPublicKey && existingPublicKey !== normalizedPublicKey) {
         await subscription.unsubscribe();
         subscription = null;
       }
@@ -304,16 +281,13 @@ export default function EnableNotifications({
       });
     }
 
-    const response = await fetch(
-      "/api/notifications/subscribe",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify(subscription.toJSON()),
-      }
-    );
+    const response = await fetch("/api/notifications/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify(subscription.toJSON()),
+    });
 
     const data = await response.json().catch(() => ({}));
 
@@ -324,9 +298,7 @@ export default function EnableNotifications({
     }
 
     setWebEnabled(true);
-
     await updateServerSession("webPushEnabled", true);
-
     setMessage("Website notifications enabled successfully!");
   }
 
@@ -335,25 +307,17 @@ export default function EnableNotifications({
     let subscription = null;
 
     if ("serviceWorker" in navigator) {
-      registration =
-        await navigator.serviceWorker.getRegistration("/");
-
-      subscription =
-        await registration?.pushManager.getSubscription();
+      registration = await navigator.serviceWorker.getRegistration("/");
+      subscription = await registration?.pushManager.getSubscription();
     }
 
-    const response = await fetch(
-      "/api/notifications/subscribe",
-      {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify(
-          subscription ? subscription.toJSON() : {}
-        ),
-      }
-    );
+    const response = await fetch("/api/notifications/subscribe", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify(subscription ? subscription.toJSON() : {}),
+    });
 
     const data = await response.json().catch(() => ({}));
 
@@ -368,9 +332,7 @@ export default function EnableNotifications({
     }
 
     setWebEnabled(false);
-
     await updateServerSession("webPushEnabled", false);
-
     setMessage("Website notifications disabled successfully!");
   }
 
@@ -389,12 +351,10 @@ export default function EnableNotifications({
         throw new Error("Please login first.");
       }
 
-      // Owners cannot manage notifications through this component.
       if (session.user.role === "owner") {
         throw new Error("Notification settings are unavailable.");
       }
 
-      // Android / Expo app: Expo Push only.
       if (isNativeApp) {
         if (enabled) {
           await disableNativeNotifications();
@@ -402,7 +362,6 @@ export default function EnableNotifications({
           await enableNativeNotifications();
         }
       } else {
-        // Browser: Web Push only.
         if (enabled) {
           await disableWebNotifications();
         } else {
@@ -425,45 +384,141 @@ export default function EnableNotifications({
     return null;
   }
 
+  // COMPACT MODE (for ProfilePage sticky header)
+if (compact) {
+    return (
+      <div className="relative flex w-full items-center sm:w-auto">
+        <div
+          className={`inline-flex min-h-9 w-full items-center justify-between gap-2.5 rounded-xl border px-4 py-2 text-sm font-semibold shadow-sm sm:min-h-9 sm:w-auto sm:justify-start sm:px-3 sm:py-2 sm:text-xs ${
+            enabled
+              ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+              : "border-slate-200 bg-white text-slate-600"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {loading ? (
+              <LoaderCircle
+                size={15}
+                className="shrink-0 animate-spin text-indigo-600"
+              />
+            ) : enabled ? (
+              <Bell size={15} className="shrink-0 text-indigo-600" />
+            ) : (
+              <BellOff size={15} className="shrink-0 text-slate-400" />
+            )}
+
+            <span className="whitespace-nowrap">
+              {loading ? "Saving..." : enabled ? "Alerts On" : "Alerts Off"}
+            </span>
+          </div>
+
+          {/* ONLY the toggle switch is a button */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={
+              enabled
+                ? "Disable push notifications"
+                : "Enable push notifications"
+            }
+            onClick={handleToggle}
+            disabled={loading}
+            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-60 ${
+              enabled ? "bg-indigo-600" : "bg-slate-300"
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                enabled ? "translate-x-[18px]" : "translate-x-[3px]"
+              }`}
+            />
+          </button>
+        </div>
+
+        {message && (
+          <p
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-none absolute right-0 top-full z-40 mt-2 w-max max-w-[min(220px,calc(100vw-2rem))] rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shadow-md ${
+              message.includes("successfully")
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-red-200 bg-red-50 text-red-600"
+            }`}
+          >
+            {message}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+ 
+// FULL CARD MODE
 return (
-  <div className="flex w-full flex-col items-stretch gap-2">
-    <button
-      type="button"
-      onClick={handleToggle}
-      disabled={loading}
-      className={`group inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 sm:text-sm text-[15px] font-semibold transition-all duration-200 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 ${
-        enabled
-          ? "border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
-          : "bg-violet-600 text-white shadow-sm shadow-violet-200 hover:bg-violet-700"
-      }`}
-    >
-      {loading ? (
-        <LoaderCircle size={15} className="animate-spin shrink-0" />
-      ) : enabled ? (
-        <CheckCircle size={15} className="shrink-0" />
-      ) : (
-        <Bell
-          size={17}
-          className="shrink-0 transition-transform group-hover:rotate-12"
+  <div className="flex w-full flex-col gap-2">
+    <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+      {/* Notification information */}
+      <div className="flex min-w-0 items-center gap-3">
+        <div
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+            enabled
+              ? "bg-violet-100 text-violet-700"
+              : "bg-gray-100 text-gray-500"
+          }`}
+        >
+          {loading ? (
+            <LoaderCircle size={19} className="animate-spin" />
+          ) : enabled ? (
+            <Bell size={19} />
+          ) : (
+            <BellOff size={19} />
+          )}
+        </div>
+
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-gray-900">
+           Notifications
+          </p>
+
+          <p className="mt-0.5 text-xs text-gray-500">
+            {loading
+              ? "Updating notification settings..."
+              : enabled
+                ? "You will receive notifications"
+                : "Notifications are currently turned off"}
+          </p>
+        </div>
+      </div>
+
+      {/* Toggle switch */}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label="Toggle push notifications"
+        onClick={handleToggle}
+        disabled={loading}
+        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-all duration-200 focus:outline-none focus:ring-4 focus:ring-violet-100 disabled:cursor-not-allowed disabled:opacity-60 ${
+          enabled ? "bg-violet-600" : "bg-gray-300"
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+            enabled ? "translate-x-6" : "translate-x-1"
+          }`}
         />
-      )}
+      </button>
+    </div>
 
-      <span>
-        {loading
-          ? "Please wait..."
-          : enabled
-            ? "Notifications Enabled"
-            : "Enable Notifications"}
-      </span>
-    </button>
-
+    {/* Feedback message */}
     {message && (
       <p
         role="status"
         aria-live="polite"
-        className={`flex items-start gap-1.5 text-xs ${
+        className={`px-1 text-xs ${
           message.includes("successfully")
-            ? "text-green-600"
+            ? "text-emerald-600"
             : "text-red-500"
         }`}
       >

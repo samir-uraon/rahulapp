@@ -1,10 +1,8 @@
 
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
-import crypto from "crypto";
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
-
-export const runtime = "nodejs";
 
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
@@ -16,15 +14,44 @@ function hash(value) {
     .digest("hex");
 }
 
-function userQuery(identifier) {
-  const value = String(identifier || "").trim();
+function normalizeEmail(value) {
+  return String(value || "").trim().toLowerCase();
+}
 
-  if (value.includes("@")) {
-    return { email: value.toLowerCase() };
+function normalizePhone(value) {
+  let phone = String(value || "").replace(/\D/g, "");
+
+  if (phone.startsWith("91") && phone.length === 12) {
+    phone = phone.slice(2);
+  }
+
+  return /^[6-9]\d{9}$/.test(phone) ? phone : "";
+}
+
+function normalizeIdentifier(value) {
+  const input = String(value || "").trim();
+
+  if (input.includes("@")) {
+    return normalizeEmail(input);
+  }
+
+  return normalizePhone(input);
+}
+
+function userQuery(identifier) {
+  if (identifier.includes("@")) {
+    return { email: identifier };
   }
 
   return {
-    $or: [{ phone: value }, { mobile: value }],
+    $or: [
+      { phone: identifier },
+      { mobile: identifier },
+      { phone: `+91${identifier}` },
+      { mobile: `+91${identifier}` },
+      { phone: `91${identifier}` },
+      { mobile: `91${identifier}` },
+    ],
   };
 }
 
@@ -32,13 +59,14 @@ export async function POST(request) {
   try {
     const body = await request.json().catch(() => null);
 
-    const identifier = String(body?.identifier || "").trim();
+    const identifier = normalizeIdentifier(body?.identifier);
     const resetToken = String(body?.resetToken || "").trim();
     const newPassword = String(body?.newPassword || "");
+    const deliveryMethod = String(
+      body?.deliveryMethod || ""
+    ).toLowerCase();
 
-    console.log(body);
-    
-
+    // Validate required fields.
     if (!identifier || !resetToken || !newPassword) {
       return NextResponse.json(
         {
@@ -49,8 +77,28 @@ export async function POST(request) {
       );
     }
 
-    // The verification route generates a 32-byte token
-    // encoded as a 64-character hexadecimal string.
+    if (!["sms", "email"].includes(deliveryMethod)) {
+      return NextResponse.json(
+        {
+          error: "Invalid password reset method.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      (deliveryMethod === "email" && !identifier.includes("@")) ||
+      (deliveryMethod === "sms" && identifier.includes("@"))
+    ) {
+      return NextResponse.json(
+        {
+          error: "Identifier does not match the selected method.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Validate reset token format.
     if (!/^[a-f0-9]{64}$/i.test(resetToken)) {
       return NextResponse.json(
         {
@@ -61,6 +109,7 @@ export async function POST(request) {
       );
     }
 
+    // Validate password.
     if (
       newPassword.length < MIN_PASSWORD_LENGTH ||
       newPassword.length > MAX_PASSWORD_LENGTH ||
@@ -88,9 +137,6 @@ export async function POST(request) {
       isVerified: true,
     });
 
-    console.log(user);
-    
-
     if (!user) {
       return NextResponse.json(
         {
@@ -102,16 +148,20 @@ export async function POST(request) {
 
     const now = new Date();
     const resetTokenHash = hash(resetToken);
- 
+
+    // Prepare password hash before consuming the reset token.
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    // Atomically consume the matching reset session.
+    // Identifier and delivery method must match the verified OTP.
     const resetRecord = await tokens.findOneAndDelete({
       userId: user._id,
+      identifier,
+      method: deliveryMethod,
       verified: true,
       resetTokenHash,
       resetExpiresAt: { $gt: now },
     });
-
-    console.log(resetRecord);
-    
 
     if (!resetRecord) {
       return NextResponse.json(
@@ -123,9 +173,7 @@ export async function POST(request) {
       );
     }
 
-    // Never store the plaintext password.
-    const passwordHash = await bcrypt.hash(newPassword, 12);
-
+    // Update password only for a verified account.
     const updateResult = await users.updateOne(
       {
         _id: user._id,
@@ -154,8 +202,10 @@ export async function POST(request) {
       );
     }
 
-    // Invalidate any other reset sessions for this user.
-    await tokens.deleteMany({ userId: user._id });
+    // Invalidate all other password reset sessions.
+    await tokens.deleteMany({
+      userId: user._id,
+    });
 
     return NextResponse.json({
       success: true,
@@ -166,7 +216,8 @@ export async function POST(request) {
 
     return NextResponse.json(
       {
-        error: "Unable to reset password right now. Please try again later.",
+        error:
+          "Unable to reset password right now. Please try again later.",
       },
       { status: 500 }
     );

@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -328,7 +327,7 @@ export default function ClinicBookingPage() {
 
   const { data: session, status } = useSession();
 
-  const clinicId = Array.isArray(params.id)
+  const businessId = Array.isArray(params.id)
     ? params.id[0]
     : params.id;
 
@@ -339,6 +338,10 @@ export default function ClinicBookingPage() {
     .toLowerCase();
 
   const collectionName = CATEGORIES[category];
+  const isClinic = category === "clinic";
+
+  const clinicId = isClinic ? businessId : "";
+  const storeId = !isClinic ? businessId : "";
 
   const doctorId = searchParams.get("doctor");
 
@@ -363,15 +366,24 @@ export default function ClinicBookingPage() {
   }, []);
 
   // ------------------------------------------------
-  // PROFILE
+  // ACCOUNT PROFILE
   // ------------------------------------------------
 
   const [profileLoading, setProfileLoading] = useState(true);
+  const [accountProfile, setAccountProfile] = useState({
+    userId: session?.user?.id || session?.user?._id || session?.user?.userId || "",
+    username: session?.user?.username || session?.user?.email || "",
+    name: session?.user?.name || session?.user?.fullName || "",
+    phone: session?.user?.phone || session?.user?.mobile || "",
+    age: session?.user?.age != null ? String(session.user.age) : "",
+    gender: session?.user?.gender || "Male",
+  });
 
   // ------------------------------------------------
   // PATIENT DETAILS
   // ------------------------------------------------
 
+  const [bookingFor, setBookingFor] = useState("self");
   const [patientName, setPatientName] = useState("");
   const [age, setAge] = useState("");
   const [phone, setPhone] = useState("");
@@ -398,7 +410,7 @@ export default function ClinicBookingPage() {
     let cancelled = false;
 
     async function fetchClinic() {
-      if (!clinicId) {
+      if (!businessId) {
         setLoadingClinic(false);
         return;
       }
@@ -407,10 +419,10 @@ export default function ClinicBookingPage() {
 
       try {
         const url = doctorId
-          ? `/api/clinics/${clinicId}?doctor=${encodeURIComponent(
+          ? `/api/clinics/${businessId}?doctor=${encodeURIComponent(
               doctorId
             )}`
-          : `/api/clinics/${clinicId}`;
+          : `/api/clinics/${businessId}`;
 
         const response = await fetch(url, {
           cache: "no-store",
@@ -448,7 +460,7 @@ export default function ClinicBookingPage() {
       cancelled = true;
       clearInterval(refreshTimer);
     };
-  }, [clinicId, doctorId]);
+  }, [businessId, doctorId]);
 
   // ------------------------------------------------
   // AUTHENTICATION AND PROFILE
@@ -483,45 +495,63 @@ export default function ClinicBookingPage() {
 
         if (cancelled) return;
 
-        const profile =
-          data.profile ?? data.user ?? data;
+        const profile = data.profile ?? data.user ?? data;
 
-        setPatientName((current) =>
-          current ||
-          profile.name ||
-          profile.fullName ||
-          session?.user?.name ||
-          ""
-        );
+        const savedProfile = {
+          userId:
+            session?.user?.id ||
+            session?.user?._id ||
+            session?.user?.userId ||
+            profile._id ||
+            profile.id ||
+            "",
+          username:
+            session?.user?.username ||
+            session?.user?.email ||
+            profile.username ||
+            profile.email ||
+            "",
+          name:
+            profile.name ||
+            profile.fullName ||
+            session?.user?.name ||
+            "",
+          phone:
+            profile.phone ||
+            profile.mobile ||
+            session?.user?.phone ||
+            session?.user?.mobile ||
+            "",
+          age:
+            profile.age !== undefined &&
+            profile.age !== null &&
+            profile.age !== ""
+              ? String(profile.age)
+              : "",
+          gender: profile.gender || "Male",
+        };
 
-        if (
-          profile.age !== undefined &&
-          profile.age !== null &&
-          profile.age !== ""
-        ) {
-          setAge((current) =>
-            current === "" ? String(profile.age) : current
-          );
-        }
+        setAccountProfile(savedProfile);
 
-        if (profile.gender) {
-          setGender((current) => current || profile.gender);
-        }
-
-        if (profile.phone || profile.mobile) {
-          setPhone((current) =>
-            current ||
-            String(profile.phone || profile.mobile)
-          );
+        if (bookingFor === "self") {
+          setPatientName((current) => current || savedProfile.name);
+          if (savedProfile.age !== "") {
+            setAge((current) => (current === "" ? savedProfile.age : current));
+          }
+          if (savedProfile.gender) {
+            setGender((current) => current || savedProfile.gender);
+          }
+          if (savedProfile.phone) {
+            setPhone((current) => current || savedProfile.phone);
+          }
         }
       } catch {
         if (!cancelled) {
-          setPatientName((current) =>
-            current || session?.user?.name || ""
+          setPatientName(
+            (current) => current || session?.user?.name || ""
           );
-
-          setPhone((current) =>
-            current || session?.user?.phone || ""
+          setPhone(
+            (current) => current || session?.user?.phone || ""
           );
         }
       } finally {
@@ -536,7 +566,7 @@ export default function ClinicBookingPage() {
     return () => {
       cancelled = true;
     };
-  }, [status, session, router]);
+  }, [status, session, router, bookingFor]);
 
   // ------------------------------------------------
   // SELECTED DOCTOR
@@ -566,8 +596,8 @@ export default function ClinicBookingPage() {
 
   const bookingCharge = Number(
     doctor?.emergencyBookingCharge ??
-    doctor?.bookingCharge ??
-    0
+      doctor?.bookingCharge ??
+      0
   );
 
   const isPageLoading =
@@ -622,7 +652,8 @@ export default function ClinicBookingPage() {
       return false;
     }
 
-    if (!/^[6-9]\d{9}$/.test(phone)) {
+    const normalizedPhone = String(phone || "").replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
       setError(
         "Please enter a valid 10-digit phone number."
       );
@@ -677,24 +708,11 @@ export default function ClinicBookingPage() {
     setError("");
 
     try {
-      const normalizedClinicId = String(clinicId);
+      const normalizedBusinessId = String(businessId);
       const normalizedPatientName = patientName.trim();
-      const normalizedPatientPhone = phone.trim();
+      const normalizedPhone = String(phone || "").replace(/\D/g, "");
       const numericAge = Number(age);
       const numericArrivalTime = Number(arrivalTime);
-
-      // Patient account = self.
-      // Doctor/staff account = booking for another patient.
-      const creatorRole = String(
-        session?.user?.role || "patient"
-      ).toLowerCase();
-
-      const patientType = [
-        "doctor",
-        "staff",
-      ].includes(creatorRole)
-        ? "other"
-        : "self";
 
       // ----------------------------------------------
       // 1. CREATE PAYMENT ORDER
@@ -702,32 +720,50 @@ export default function ClinicBookingPage() {
 
       const orderPayload = {
         category,
+        businessId: normalizedBusinessId,
+        providerId: normalizedDoctorId,
+        serviceName: "Emergency Consultation",
+        ...(isClinic
+          ? {
+              clinicId: String(clinicId),
+              doctorId: normalizedDoctorId,
+            }
+          : {
+              storeId: String(storeId),
+              staffId: normalizedDoctorId,
+            }),
 
-        clinicId: normalizedClinicId,
-        doctorId: normalizedDoctorId,
+        // Account owner: always the authenticated Zeriy user.
+        bookedByUserId: accountProfile.userId,
+        bookedByUsername: accountProfile.username,
+        bookedByName: accountProfile.name,
 
-        // Patient details.
+        // Patient/customer: the person receiving the appointment.
+        bookingFor,
         patientName: normalizedPatientName,
-        patientPhone: normalizedPatientPhone,
-        patientType,
+        patientPhone: normalizedPhone,
+        patientAge: numericAge,
+        patientGender: gender,
+
+        // Backward-compatible aliases.
+        customerName: normalizedPatientName,
+        phone: normalizedPhone,
         age: numericAge,
         gender,
 
-        // Emergency booking information.
-        isEmergency: true,
-        priority: "emergency",
-        bookingType: "emergency",
-
-        // Appointment details.
+        // Appointment & slot details.
+        appointmentDate,
         date: appointmentDate,
         time: activeSlot.rawOpen,
-
         slot: {
           open: activeSlot.rawOpen,
           close: activeSlot.rawClose,
         },
 
-        // Numeric minutes.
+        // Emergency booking information.
+        priority: "emergency",
+        isEmergency: true,
+        bookingType: "emergency",
         arrivalTime: numericArrivalTime,
       };
 
@@ -742,9 +778,9 @@ export default function ClinicBookingPage() {
         }
       );
 
-      const orderData = await orderResponse.json();
+      const orderData = await orderResponse.json().catch(() => ({}));
 
-      if (!orderResponse.ok || !orderData.success) {
+      if (!orderResponse.ok || orderData.success === false) {
         throw new Error(
           orderData.message ||
             "Failed to create payment order."
@@ -752,13 +788,13 @@ export default function ClinicBookingPage() {
       }
 
       if (
-        !orderData.orderId ||
         !orderData.key ||
-        !orderData.reference ||
-        !orderData.amount
+        !orderData.orderId ||
+        !Number.isFinite(Number(orderData.amount)) ||
+        Number(orderData.amount) <= 0
       ) {
         throw new Error(
-          "Invalid payment order response from server."
+          "The payment API returned incomplete Razorpay order details."
         );
       }
 
@@ -770,7 +806,7 @@ export default function ClinicBookingPage() {
 
       if (!scriptLoaded || !window.Razorpay) {
         throw new Error(
-          "Razorpay Checkout failed to load."
+          "Razorpay Checkout could not be loaded. Please check your connection and try again."
         );
       }
 
@@ -780,44 +816,34 @@ export default function ClinicBookingPage() {
 
       const checkout = new window.Razorpay({
         key: orderData.key,
-
         amount: orderData.amount,
-
         currency: orderData.currency || "INR",
-
         name: "Zeriy",
-
         description: `Emergency Appointment - ${
-          doctor.name ||
-          doctor.fullName ||
-          "Doctor"
+          doctor.name || doctor.fullName || "Doctor"
         }`,
-
         order_id: orderData.orderId,
-
         prefill: {
           name: normalizedPatientName,
           email: session?.user?.email || "",
-          contact: normalizedPatientPhone,
+          contact: normalizedPhone,
         },
-
         notes: {
-          reference: orderData.reference,
-          clinicId: normalizedClinicId,
-          doctorId: normalizedDoctorId,
-          category,
+          businessId: normalizedBusinessId,
+          providerId: normalizedDoctorId,
+          ...(isClinic
+            ? { clinicId: String(clinicId), doctorId: normalizedDoctorId }
+            : { storeId: String(storeId), staffId: normalizedDoctorId }),
           appointmentDate,
-          patientName: normalizedPatientName,
-          patientPhone: normalizedPatientPhone,
+          category,
+          bookingFor,
           priority: "emergency",
           bookingType: "emergency",
           arrivalTime: `${numericArrivalTime} minutes`,
         },
-
         theme: {
           color: "#4f46e5",
         },
-
         modal: {
           ondismiss: () => {
             setIsPaying(false);
@@ -830,17 +856,6 @@ export default function ClinicBookingPage() {
 
         handler: async (paymentResponse) => {
           try {
-            const verifyPayload = {
-              razorpay_order_id:
-                paymentResponse.razorpay_order_id,
-
-              razorpay_payment_id:
-                paymentResponse.razorpay_payment_id,
-
-              razorpay_signature:
-                paymentResponse.razorpay_signature,
-            };
-
             const verifyResponse = await fetch(
               "/api/payment/verify",
               {
@@ -848,21 +863,17 @@ export default function ClinicBookingPage() {
                 headers: {
                   "Content-Type": "application/json",
                 },
-                body: JSON.stringify(verifyPayload),
+                body: JSON.stringify(paymentResponse),
               }
             );
 
-            const verifyData = await verifyResponse.json();
+            const verifyData = await verifyResponse.json().catch(() => ({}));
 
-            if (
-              !verifyResponse.ok ||
-              !verifyData.success
-            ) {
+            if (!verifyResponse.ok || !verifyData.success) {
               setError(
                 verifyData.message ||
-                  "Payment verification failed. Please check My Bookings."
+                  "Payment verification failed. Please check My Bookings before attempting another payment."
               );
-
               setIsPaying(false);
               return;
             }
@@ -877,11 +888,9 @@ export default function ClinicBookingPage() {
               "Payment verification error:",
               verifyError
             );
-
             setError(
-              "Payment may have been captured. Please check My Bookings before trying again."
+              "Payment was submitted, but verification could not be confirmed. Please check My Bookings before attempting another payment."
             );
-
             setIsPaying(false);
           }
         },
@@ -896,23 +905,19 @@ export default function ClinicBookingPage() {
           "Razorpay payment failed:",
           response?.error
         );
-
         setError(
           response?.error?.description ||
             "Payment failed. Please try again."
         );
-
         setIsPaying(false);
       });
 
       checkout.open();
     } catch (err) {
       console.error("Emergency payment error:", err);
-
       setError(
-        err.message || "Something went wrong."
+        err.message || "Something went wrong. Please try again."
       );
-
       setIsPaying(false);
     }
   };
@@ -933,7 +938,6 @@ export default function ClinicBookingPage() {
     return (
       <main className="min-h-screen bg-slate-50/50">
         <Header showBack={false} />
-
         <div className="flex min-h-[65vh] items-center justify-center text-sm font-medium text-slate-500">
           Redirecting to login...
         </div>
@@ -949,7 +953,6 @@ export default function ClinicBookingPage() {
     return (
       <main className="min-h-screen bg-slate-50/50">
         <Header showBack={false} />
-
         <div className="mx-auto flex min-h-[70vh] max-w-lg items-center justify-center px-4">
           <div className="w-full rounded-3xl border border-slate-200/80 bg-white p-8 text-center shadow-sm">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
@@ -971,7 +974,7 @@ export default function ClinicBookingPage() {
               type="button"
               onClick={() =>
                 router.push(
-                  `/${category === "clinic" ? "clinics" : collectionName}/${clinicId}`
+                  `/${category === "clinic" ? "clinics" : collectionName}/${businessId}`
                 )
               }
               className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-indigo-600 hover:text-indigo-700"
@@ -1152,6 +1155,42 @@ export default function ClinicBookingPage() {
                   Enter the details of the patient requiring
                   emergency consultation.
                 </p>
+              </div>
+
+              {/* BOOKING FOR TOGGLE */}
+
+              <div className="flex gap-3">
+                {[
+                  { id: "self", label: "Booking for Self" },
+                  { id: "other", label: "Booking for Someone Else" },
+                ].map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => {
+                      setBookingFor(option.id);
+                      if (option.id === "self") {
+                        setPatientName(accountProfile.name || "");
+                        setPhone(accountProfile.phone || "");
+                        setAge(accountProfile.age || "");
+                        setGender(accountProfile.gender || "Male");
+                      } else {
+                        setPatientName("");
+                        setPhone("");
+                        setAge("");
+                        setGender("");
+                      }
+                      setError("");
+                    }}
+                    className={`flex-1 rounded-xl border py-2.5 text-xs font-semibold transition sm:text-sm ${
+                      bookingFor === option.id
+                        ? "border-indigo-600 bg-indigo-600 text-white"
+                        : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
 
               {/* PATIENT NAME */}

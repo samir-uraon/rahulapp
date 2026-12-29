@@ -1,4 +1,4 @@
-
+ 
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { ObjectId } from "mongodb";
@@ -7,8 +7,17 @@ import clientPromise from "@/lib/mongodb";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 const TIME_ZONE = "Asia/Kolkata";
+
+const CATEGORY_COLLECTIONS = {
+  clinic: "clinics",
+  saloon: "saloons",
+  "beauty-parlour": "parlour",
+  "diagnostic-centre": "diagnostic",
+};
 
 const EXCLUDED_STATUSES = [
   "cancelled",
@@ -21,6 +30,16 @@ const EXCLUDED_STATUSES = [
   "noshow",
 ];
 
+const RESCHEDULABLE_STATUSES = [
+  "waiting",
+  "confirmed",
+  "pending",
+];
+
+// --------------------------------------------------
+// COMMON HELPERS
+// --------------------------------------------------
+
 function json(data, status = 200) {
   return NextResponse.json(data, {
     status,
@@ -32,6 +51,13 @@ function json(data, status = 200) {
 
 function normalize(value) {
   return String(value ?? "").trim().toLowerCase();
+}
+
+function escapeRegex(value) {
+  return String(value).replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&"
+  );
 }
 
 function getIndiaToday() {
@@ -49,25 +75,55 @@ function getIndiaToday() {
 }
 
 function isValidDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
+    return false;
+  }
 
   const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
+
+  const date = new Date(
+    Date.UTC(year, month - 1, day)
+  );
 
   return (
-    date.getFullYear() === year &&
-    date.getMonth() === month - 1 &&
-    date.getDate() === day
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
   );
 }
 
 function getWeekday(dateKey) {
   const [year, month, day] = dateKey.split("-").map(Number);
 
-  return new Date(year, month - 1, day).toLocaleDateString(
-    "en-US",
-    { weekday: "long" }
-  );
+  return new Date(
+    Date.UTC(year, month - 1, day)
+  ).toLocaleDateString("en-US", {
+    weekday: "long",
+    timeZone: "UTC",
+  });
+}
+
+// --------------------------------------------------
+// SLOT HELPERS
+// --------------------------------------------------
+
+function getSlotOpen(slot) {
+  return String(
+    slot?.open ||
+    slot?.start ||
+    ""
+  ).trim();
+}
+
+function getSlotClose(slot) {
+  return String(
+    slot?.close ||
+    slot?.end ||
+    ""
+  ).trim();
 }
 
 function getSlotTime(slot) {
@@ -79,20 +135,8 @@ function getSlotTime(slot) {
   ).trim();
 }
 
-function getSlotOpen(slot) {
-  return String(slot?.open || slot?.start || "").trim();
-}
-
-function getSlotClose(slot) {
-  return String(slot?.close || slot?.end || "").trim();
-}
-
-function isExcluded(booking) {
-  return EXCLUDED_STATUSES.includes(normalize(booking.status));
-}
-
 function getBookingSlot(booking) {
-  return booking.slot || {};
+  return booking?.slot || {};
 }
 
 function isSameSlot(booking, slot) {
@@ -104,21 +148,94 @@ function isSameSlot(booking, slot) {
   );
 }
 
-function getDoctorIds(id) {
-  const ids = [String(id)];
+function isExcluded(booking) {
+  return EXCLUDED_STATUSES.includes(
+    normalize(booking?.status)
+  );
+}
 
-  if (ObjectId.isValid(String(id))) {
-    ids.push(new ObjectId(String(id)));
+// --------------------------------------------------
+// PROVIDER HELPERS
+// --------------------------------------------------
+
+function getProviderId(booking) {
+  const value = booking?.providerId;
+
+  if (!value) return "";
+
+  return String(value).trim();
+}
+
+function getProviderIds(id) {
+  const value = String(id || "").trim();
+
+  if (!value) return [];
+
+  const ids = [value];
+
+  if (
+    ObjectId.isValid(value) &&
+    value.length === 24
+  ) {
+    ids.push(new ObjectId(value));
   }
 
   return ids;
 }
 
-function isHoliday(doctor, dateKey) {
+function getProviderQuery(providerIds) {
+  return {
+    providerId: {
+      $in: providerIds,
+    },
+  };
+}
+
+async function findProvider(team, providerId) {
+  const ids = getProviderIds(providerId);
+
+  const clauses = [];
+
+  const objectId = ids.find(
+    (id) => id instanceof ObjectId
+  );
+
+  if (objectId) {
+    clauses.push({
+      _id: objectId,
+    });
+  }
+
+  clauses.push(
+    {
+      providerId: {
+        $in: ids,
+      },
+    },
+    {
+      id: {
+        $in: ids,
+      },
+    }
+  );
+
+  return team.findOne({
+    $or: clauses,
+  });
+}
+
+// --------------------------------------------------
+// HOLIDAY AND SCHEDULE HELPERS
+// --------------------------------------------------
+
+function isHoliday(provider, dateKey) {
   const holidays = [
-    ...(Array.isArray(doctor.holidays) ? doctor.holidays : []),
-    ...(Array.isArray(doctor.holidayDates)
-      ? doctor.holidayDates
+    ...(Array.isArray(provider.holidays)
+      ? provider.holidays
+      : []),
+
+    ...(Array.isArray(provider.holidayDates)
+      ? provider.holidayDates
       : []),
   ];
 
@@ -132,8 +249,8 @@ function isHoliday(doctor, dateKey) {
   });
 }
 
-function getScheduleSlot(doctor, weekday, requestedSlot) {
-  const day = doctor.schedule?.[weekday];
+function getScheduleSlot(provider, weekday, requestedSlot) {
+  const day = provider.schedule?.[weekday];
 
   if (!day?.active || !Array.isArray(day.slots)) {
     return null;
@@ -151,44 +268,146 @@ function getScheduleSlot(doctor, weekday, requestedSlot) {
   );
 }
 
+// --------------------------------------------------
+// CUSTOMER OWNERSHIP
+// --------------------------------------------------
+
+function getBookingOwnershipQuery(userId, userEmail) {
+  const clauses = [];
+
+  if (userId) {
+    const userIds = [userId];
+
+    if (
+      ObjectId.isValid(userId) &&
+      userId.length === 24
+    ) {
+      userIds.push(new ObjectId(userId));
+    }
+
+    clauses.push(
+      {
+        userId: {
+          $in: userIds,
+        },
+      },
+      {
+        "createdBy.id": {
+          $in: userIds,
+        },
+      }
+    );
+  }
+
+  if (userEmail) {
+    const emailRegex = {
+      $regex: `^${escapeRegex(userEmail)}$`,
+      $options: "i",
+    };
+
+    clauses.push(
+      { userEmail: emailRegex },
+      { "user.email": emailRegex },
+      { email: emailRegex },
+      { "createdBy.email": emailRegex }
+    );
+  }
+
+  return clauses.length
+    ? { $or: clauses }
+    : null;
+}
+
+// --------------------------------------------------
+// POST: RESCHEDULE BOOKING
+// --------------------------------------------------
+
 export async function POST(request) {
   try {
+    // ----------------------------------------------
+    // 1. AUTHENTICATION
+    // ----------------------------------------------
+
     const session = await getServerSession(authOptions);
 
     if (!session?.user) {
       return json(
-        { success: false, message: "Authentication required." },
+        {
+          success: false,
+          message: "Authentication required.",
+        },
         401
       );
     }
 
-    const userId = String(session.user.id || "");
+    const userId = String(
+      session.user.id ||
+      session.user._id ||
+      ""
+    ).trim();
+
     const userEmail = normalize(session.user.email);
+
+    if (!userId && !userEmail) {
+      return json(
+        {
+          success: false,
+          message: "Unable to identify your account.",
+        },
+        401
+      );
+    }
+
+    // ----------------------------------------------
+    // 2. REQUEST BODY
+    // ----------------------------------------------
 
     const body = await request.json().catch(() => ({}));
 
-    const { bookingId, newDate, newSlot } = body;
+    const bookingId = String(
+      body.bookingId || ""
+    ).trim();
+
+    const newDate = String(
+      body.newDate || ""
+    ).trim();
+
+    const newSlot = body.newSlot;
 
     if (!bookingId || !newDate || !newSlot) {
       return json(
         {
           success: false,
-          message: "bookingId, newDate and newSlot are required.",
+          message:
+            "bookingId, newDate and newSlot are required.",
         },
         400
       );
     }
 
-    if (!ObjectId.isValid(String(bookingId))) {
+    if (
+      !ObjectId.isValid(bookingId) ||
+      bookingId.length !== 24
+    ) {
       return json(
-        { success: false, message: "Invalid booking ID." },
+        {
+          success: false,
+          message: "Invalid booking ID.",
+        },
         400
       );
     }
 
+    // ----------------------------------------------
+    // 3. DATE VALIDATION
+    // ----------------------------------------------
+
     if (!isValidDate(newDate)) {
       return json(
-        { success: false, message: "Invalid appointment date." },
+        {
+          success: false,
+          message: "Invalid appointment date.",
+        },
         400
       );
     }
@@ -203,104 +422,207 @@ export async function POST(request) {
       );
     }
 
-    const open = getSlotOpen(newSlot);
-    const close = getSlotClose(newSlot);
-    const checkupStartTime = getSlotTime(newSlot);
+    // ----------------------------------------------
+    // 4. SLOT INPUT VALIDATION
+    // ----------------------------------------------
 
-    if (!open || !close || !checkupStartTime) {
+    if (
+      typeof newSlot !== "object" ||
+      Array.isArray(newSlot)
+    ) {
       return json(
-        { success: false, message: "Invalid slot information." },
+        {
+          success: false,
+          message: "Invalid slot information.",
+        },
         400
       );
     }
 
+    const requestedOpen = getSlotOpen(newSlot);
+    const requestedClose = getSlotClose(newSlot);
+    const requestedTime = getSlotTime(newSlot);
+
+    if (
+      !requestedOpen ||
+      !requestedClose ||
+      !requestedTime
+    ) {
+      return json(
+        {
+          success: false,
+          message: "Invalid slot information.",
+        },
+        400
+      );
+    }
+
+    // ----------------------------------------------
+    // 5. DATABASE CONNECTION
+    // ----------------------------------------------
+
     const client = await clientPromise;
-    const db = client.db(process.env.MONGODB || "rahul");
+
+    const db = client.db(
+      process.env.MONGODB || "rahul"
+    );
 
     const bookings = db.collection("bookings");
     const team = db.collection("team");
 
-    // Find the existing patient booking.
-    const bookingQuery = {
-      _id: new ObjectId(bookingId),
-      $or: [
-        { userId },
-        ...(userEmail
-          ? [{ userEmail: session.user.email }]
-          : []),
-      ],
-    };
+    // ----------------------------------------------
+    // 6. CUSTOMER OWNERSHIP VALIDATION
+    // ----------------------------------------------
 
-    const booking = await bookings.findOne(bookingQuery);
+    const ownershipQuery = getBookingOwnershipQuery(
+      userId,
+      userEmail
+    );
+
+    if (!ownershipQuery) {
+      return json(
+        {
+          success: false,
+          message: "Unable to verify booking ownership.",
+        },
+        403
+      );
+    }
+
+    const booking = await bookings.findOne({
+      _id: new ObjectId(bookingId),
+      ...ownershipQuery,
+    });
 
     if (!booking) {
       return json(
         {
           success: false,
-          message: "Booking not found or access denied.",
+          message:
+            "Booking not found or access denied.",
         },
         404
       );
     }
+
+    // ----------------------------------------------
+    // 7. CATEGORY VALIDATION
+    // ----------------------------------------------
+
+    const category = normalize(booking.category);
+
+    const expectedCollection =
+      CATEGORY_COLLECTIONS[category];
+
+    if (!expectedCollection) {
+      return json(
+        {
+          success: false,
+          message: "Unsupported business category.",
+        },
+        400
+      );
+    }
+
+    if (
+      booking.collection &&
+      normalize(booking.collection) !== expectedCollection
+    ) {
+      return json(
+        {
+          success: false,
+          message:
+            "Booking business information is inconsistent. Please contact support.",
+        },
+        409
+      );
+    }
+
+    // ----------------------------------------------
+    // 8. BOOKING STATUS VALIDATION
+    // ----------------------------------------------
 
     if (isExcluded(booking)) {
       return json(
         {
           success: false,
-          message: "This booking cannot be rescheduled.",
+          message:
+            "This booking cannot be rescheduled.",
         },
         400
       );
     }
 
-    if (!["waiting", "confirmed", "pending"].includes(
-      normalize(booking.status)
-    )) {
+    const currentStatus = normalize(booking.status);
+
+    if (!RESCHEDULABLE_STATUSES.includes(currentStatus)) {
       return json(
         {
           success: false,
-          message: "This booking is not eligible for rescheduling.",
+          message:
+            "This booking is not eligible for rescheduling.",
         },
         400
       );
     }
 
-    const doctorId = String(booking.doctorId || "");
+    // ----------------------------------------------
+    // 9. GET PROVIDER
+    // ----------------------------------------------
 
-    if (!doctorId) {
+    const providerId = getProviderId(booking);
+
+    if (!providerId) {
       return json(
-        { success: false, message: "Doctor information missing." },
+        {
+          success: false,
+          message:
+            "Provider information is missing.",
+        },
         400
       );
     }
 
-    // Get the same doctor.
-    const doctor = await team.findOne({
-      _id: { $in: getDoctorIds(doctorId) },
-    });
+    const providerIds = getProviderIds(providerId);
 
-    if (!doctor) {
+    const provider = await findProvider(
+      team,
+      providerId
+    );
+
+    if (!provider) {
       return json(
-        { success: false, message: "Doctor not found." },
+        {
+          success: false,
+          message: "Provider not found.",
+        },
         404
       );
     }
 
-    if (isHoliday(doctor, newDate)) {
+    // ----------------------------------------------
+    // 10. HOLIDAY VALIDATION
+    // ----------------------------------------------
+
+    if (isHoliday(provider, newDate)) {
       return json(
         {
           success: false,
-          message: "Doctor is on holiday on this date.",
+          message:
+            "Provider is on holiday on this date.",
         },
         400
       );
     }
 
-    // Validate selected slot against the doctor's weekly schedule.
+    // ----------------------------------------------
+    // 11. WEEKLY SCHEDULE VALIDATION
+    // ----------------------------------------------
+
     const weekday = getWeekday(newDate);
 
     const scheduleSlot = getScheduleSlot(
-      doctor,
+      provider,
       weekday,
       newSlot
     );
@@ -309,21 +631,44 @@ export async function POST(request) {
       return json(
         {
           success: false,
-          message: "Selected slot is not available in the doctor's schedule.",
+          message:
+            "Selected slot is not available in the provider's schedule.",
         },
         400
       );
     }
 
-    // Read the actual configured capacity.
+    // Use trusted schedule data from the database.
+    const open = getSlotOpen(scheduleSlot);
+    const close = getSlotClose(scheduleSlot);
+    const checkupStartTime = getSlotTime(scheduleSlot);
+
+    if (!open || !close || !checkupStartTime) {
+      return json(
+        {
+          success: false,
+          message:
+            "Provider schedule contains invalid slot information.",
+        },
+        409
+      );
+    }
+
+    // ----------------------------------------------
+    // 12. CAPACITY VALIDATION
+    // ----------------------------------------------
+
     const capacity = Number(
       scheduleSlot.capacity ??
-      newSlot.capacity ??
-      doctor.capacity ??
+      provider.capacity ??
       0
     );
 
-    if (!Number.isFinite(capacity) || capacity <= 0) {
+    if (
+      !Number.isFinite(capacity) ||
+      !Number.isInteger(capacity) ||
+      capacity <= 0
+    ) {
       return json(
         {
           success: false,
@@ -333,26 +678,31 @@ export async function POST(request) {
       );
     }
 
-    // Count bookings belonging to the same doctor,
-    // same date and same slot.
-    const doctorIds = getDoctorIds(doctorId);
+    const existingBookings = await bookings
+      .find({
+        _id: {
+          $ne: booking._id,
+        },
 
-    const existingBookings = await bookings.find({
-      _id: { $ne: booking._id },
-      doctorId: { $in: doctorIds },
-      date: newDate,
-      status: { $nin: EXCLUDED_STATUSES },
-    }).toArray();
+        date: newDate,
 
-    const bookedCount = existingBookings.filter((item) =>
-      isSameSlot(item, scheduleSlot)
+        ...getProviderQuery(providerIds),
+      })
+      .toArray();
+
+    const bookedCount = existingBookings.filter(
+      (item) =>
+        !isExcluded(item) &&
+        isSameSlot(item, scheduleSlot)
     ).length;
 
     if (bookedCount >= capacity) {
       return json(
         {
           success: false,
-          message: "This slot is full. Please choose another slot.",
+          message:
+            "This slot is full. Please choose another slot.",
+
           capacity,
           booked: bookedCount,
           remaining: 0,
@@ -361,8 +711,10 @@ export async function POST(request) {
       );
     }
 
-    // If the selected date and slot are already assigned,
-    // do not unnecessarily modify the booking.
+    // ----------------------------------------------
+    // 13. SAME SLOT VALIDATION
+    // ----------------------------------------------
+
     if (
       booking.date === newDate &&
       isSameSlot(booking, scheduleSlot)
@@ -370,11 +722,16 @@ export async function POST(request) {
       return json(
         {
           success: false,
-          message: "You have already selected this appointment slot.",
+          message:
+            "You have already selected this appointment slot.",
         },
         400
       );
     }
+
+    // ----------------------------------------------
+    // 14. ATOMIC BOOKING UPDATE
+    // ----------------------------------------------
 
     const now = new Date();
 
@@ -384,22 +741,34 @@ export async function POST(request) {
       checkupStartTime,
     };
 
-    // Update only the existing booking.
-    // Payment, patient, clinic, and booking reference remain unchanged.
+    const updateFilter = {
+      _id: booking._id,
+
+      // Verify ownership again during the update.
+      ...ownershipQuery,
+
+      // Prevent overwriting a changed booking.
+      status: booking.status,
+      date: booking.date,
+    };
+
+    if (booking.updatedAt !== undefined) {
+      updateFilter.updatedAt = booking.updatedAt;
+    } else {
+      updateFilter.updatedAt = {
+        $exists: false,
+      };
+    }
+
     const result = await bookings.updateOne(
-      {
-        _id: booking._id,
-        userId: booking.userId,
-        status: booking.status,
-        date: booking.date,
-        updatedAt: booking.updatedAt,
-      },
+      updateFilter,
       {
         $set: {
           date: newDate,
           time: checkupStartTime,
           slot: updatedSlot,
-          status: "waiting",
+
+          // Keep the existing booking status.
           updatedAt: now,
           rescheduledAt: now,
         },
@@ -410,11 +779,16 @@ export async function POST(request) {
       return json(
         {
           success: false,
-          message: "Booking was modified. Refresh and try again.",
+          message:
+            "Booking was modified. Refresh and try again.",
         },
         409
       );
     }
+
+    // ----------------------------------------------
+    // 15. FETCH UPDATED BOOKING
+    // ----------------------------------------------
 
     const updatedBooking = await bookings.findOne({
       _id: booking._id,
@@ -422,21 +796,32 @@ export async function POST(request) {
 
     return json({
       success: true,
-      message: "Appointment successfully rescheduled.",
+
+      message:
+        "Appointment successfully rescheduled.",
+
       booking: updatedBooking,
+
       availability: {
         capacity,
         booked: bookedCount + 1,
-        remaining: Math.max(0, capacity - bookedCount - 1),
+        remaining: Math.max(
+          0,
+          capacity - bookedCount - 1
+        ),
       },
     });
   } catch (error) {
-    console.error("Reschedule API error:", error);
+    console.error(
+      "Reschedule API error:",
+      error
+    );
 
     return json(
       {
         success: false,
-        message: "Failed to reschedule appointment.",
+        message:
+          "Failed to reschedule appointment.",
       },
       500
     );

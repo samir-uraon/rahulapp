@@ -147,32 +147,20 @@ export async function DELETE(request) {
 
     const client = await clientPromise;
     const db = client.db("rahul");
+    const collection = db.collection(collectionName);
 
-    const result = await db.collection(collectionName).updateOne(
-      { _id: new ObjectId(String(userId)) },
+    const accountFilter = {
+      _id: new ObjectId(String(userId)),
+    };
+
+    const result = await collection.updateOne(
+      accountFilter,
       {
         $pull: {
           expoPushTokens: { token },
         },
       }
     );
-
-    const account = await db.collection(collectionName).findOne(
-  { _id: new ObjectId(String(userId)) },
-  { projection: { expoPushTokens: 1 } }
-);
-
-if (!account?.expoPushTokens?.length) {
-  await db.collection(collectionName).updateOne(
-    { _id: new ObjectId(String(userId)) },
-    {
-      $set: {
-        expoPushEnabled: false,
-        expoPushUpdatedAt: new Date(),
-      },
-    }
-  );
-}
 
     if (!result.matchedCount) {
       return NextResponse.json(
@@ -181,9 +169,32 @@ if (!account?.expoPushTokens?.length) {
       );
     }
 
+    // Check whether any Expo tokens remain.
+    const account = await collection.findOne(
+      accountFilter,
+      {
+        projection: {
+          expoPushTokens: 1,
+        },
+      }
+    );
+
+    const hasTokens = account?.expoPushTokens?.length > 0;
+
+    await collection.updateOne(
+      accountFilter,
+      {
+        $set: {
+          expoPushEnabled: hasTokens,
+          expoPushUpdatedAt: new Date(),
+        },
+      }
+    );
+
     return NextResponse.json({
       success: true,
       message: "Native push token removed successfully",
+      expoPushEnabled: hasTokens,
     });
   } catch (error) {
     console.error("Native push unsubscribe error:", error);
