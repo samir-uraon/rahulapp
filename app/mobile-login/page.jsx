@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -11,32 +10,28 @@ export default function MobileLogin() {
 
   const started = useRef(false);
 
-const handleGoogleLogin = async () => {
-  if (loading || started.current) return;
-
-  started.current = true;
-  setLoading(true);
-  setError("");
-
-  try {
-    await signIn("google", {
-      callbackUrl: `${process.env.NEXT_PUBLIC_SITE_URL}/api/mobile-auth/complete`,
-      redirect: true,
-    });
-  } catch (err) {
-    console.error("Mobile Google login error:", err);
-
-    setError("Google login failed. Please try again.");
-    setLoading(false);
-    started.current = false;
-  }
-};
-
-  // Automatically start Google login when the app opens this page
-  useEffect(() => {
+  const handleGoogleLogin = async () => {
     if (started.current) return;
 
     started.current = true;
+    setLoading(true);
+    setError("");
+
+    try {
+      await signIn("google", {
+        callbackUrl: "/api/mobile-auth/complete",
+        redirect: true,
+      });
+    } catch (err) {
+      console.error("Mobile Google login error:", err);
+
+      setError("Google login failed. Please try again.");
+      setLoading(false);
+      started.current = false;
+    }
+  };
+
+  useEffect(() => {
     handleGoogleLogin();
   }, []);
 
