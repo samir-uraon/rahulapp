@@ -23,20 +23,7 @@ export default function NotFound() {
       <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-violet-200/30 blur-3xl" />
 
       <div className="relative w-full max-w-2xl text-center">
-        {/* Logo */}
-        <Link
-          href="/"
-          className="mb-12 inline-flex items-center justify-center"
-        >
-          <Image
-            src="/logo.png"
-            alt="Zeriy"
-            width={150}
-            height={55}
-            priority
-            className="h-12 w-auto object-contain"
-          />
-        </Link>
+      
 
         {/* 404 illustration */}
         <div className="relative mx-auto mb-7 flex h-48 w-64 items-center justify-center sm:h-56 sm:w-80">

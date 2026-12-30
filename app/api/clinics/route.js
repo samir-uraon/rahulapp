@@ -240,7 +240,9 @@ export async function GET() {
     // 1. Fetch clinics.
     const clinics = await clinicsCollection
       .find(
-        {},
+        { isVerify: true ,
+          isActive: true 
+        },
         {
           projection: {
             password: 0,

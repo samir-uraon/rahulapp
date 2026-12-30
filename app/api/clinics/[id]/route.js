@@ -365,6 +365,9 @@ export async function GET(request, { params }) {
     const clinicQuery = [
       { id },
       { _id: id },
+        { isVerify: true ,
+          isActive: true 
+        },
     ];
 
     const clinicObjectId = toObjectId(id);

@@ -3039,7 +3039,7 @@ export default function MyBookingsPage() {
     <>
       <Header showBack={true} />
 
-      <main className="min-h-screen bg-gray-50 px-4 py-8 pt-26 sm:px-6 sm:pt-39 lg:px-8">
+      <main className="min-h-screen bg-gray-50 px-4  pt-[95px]  sm:pt-[125px] lg:px-8 sm:px-6">
         <div className="mx-auto max-w-5xl">
 
           {/* PAGE HEADER */}
@@ -3066,18 +3066,24 @@ export default function MyBookingsPage() {
     />
   </div>
 
-  <button
-    type="button"
-    onClick={() => fetchBookings(true)}
-    disabled={refreshing}
-    className="inline-flex min-h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[14px] font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:shrink-0 sm:text-xs"
-  >
-    <RefreshCw
-      size={13}
-      className={refreshing ? "animate-spin" : ""}
-    />
+ 
+<button
+  type="button"
+  onClick={() => fetchBookings(true)}
+  disabled={refreshing}
+  className="inline-flex min-h-[40px] w-full shrink-0 appearance-none items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[13px] font-semibold leading-5 text-slate-700 shadow-sm transition-colors duration-200 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60 sm:w-auto sm:min-w-[105px] sm:text-sm"
+>
+  <RefreshCw
+    size={17}
+    strokeWidth={2}
+    className={`shrink-0 ${refreshing ? "animate-spin" : ""}`}
+  />
+
+  <span className="whitespace-nowrap">
     {refreshing ? "Refreshing..." : "Refresh"}
-  </button>
+  </span>
+</button>
+
 </div>
           </div>
 

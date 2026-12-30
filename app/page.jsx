@@ -20,7 +20,7 @@ export default async function HomePage() {
   const user = session.user;
 
   return (
-    <main className="pt-18 sm:pt-22 min-h-screen bg-gray-50">
+    <main className="min-h-screen pt-[75px] sm:pt-[88px] bg-gray-50">
       <Header user={user} />
       <Hero />
       <Services />

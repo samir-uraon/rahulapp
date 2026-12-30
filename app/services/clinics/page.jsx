@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 
 import Header from "@/components/Header";
@@ -17,12 +18,10 @@ import {
   Stethoscope,
   Loader2,
   Users,
-  ArrowRight,
   Zap,
   Star,
 } from "lucide-react";
 
-// Persistent memory cache across re-renders
 const clinicsMemoryCache = new Map();
 
 function calculateStraightDistance(lat1, lng1, lat2, lng2) {
@@ -66,27 +65,17 @@ function calculateStraightDistance(lat1, lng1, lat2, lng2) {
 }
 
 async function calculateDistance(lat1, lng1, lat2, lng2) {
-  const fallback = calculateStraightDistance(
-    lat1,
-    lng1,
-    lat2,
-    lng2
-  );
+  const fallback = calculateStraightDistance(lat1, lng1, lat2, lng2);
 
   if (!fallback) return null;
 
   try {
-    const coordinates = [lat1, lng1, lat2, lng2]
-      .map(Number)
-      .join(",");
-
     const url =
       `https://router.project-osrm.org/route/v1/driving/` +
       `${Number(lng1)},${Number(lat1)};${Number(lng2)},${Number(lat2)}` +
       `?overview=false`;
 
     const controller = new AbortController();
-
     const timeout = setTimeout(() => controller.abort(), 5000);
 
     try {
@@ -180,7 +169,6 @@ function getDoctorId(doctor) {
   return String(doctor?._id || doctor?.id || "");
 }
 
-
 function getIndiaDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -193,9 +181,7 @@ function getIndiaDateParts(date = new Date()) {
     hourCycle: "h23",
   }).formatToParts(date);
 
-  return Object.fromEntries(
-    parts.map((part) => [part.type, part.value])
-  );
+  return Object.fromEntries(parts.map((part) => [part.type, part.value]));
 }
 
 function getTodayKey(date = new Date()) {
@@ -204,7 +190,6 @@ function getTodayKey(date = new Date()) {
 
 function getIndiaDateKey(date = new Date()) {
   const parts = getIndiaDateParts(date);
-
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
@@ -214,13 +199,8 @@ function getDateKey(date = new Date()) {
 
 function getIndiaMinutes(date = new Date()) {
   const parts = getIndiaDateParts(date);
-
-  return (
-    Number(parts.hour) * 60 +
-    Number(parts.minute)
-  );
+  return Number(parts.hour) * 60 + Number(parts.minute);
 }
-
 
 function isDoctorOnHoliday(doctor, date = new Date()) {
   const today = getIndiaDateKey(date);
@@ -247,7 +227,6 @@ function getDaySchedule(schedule, day) {
   );
 }
 
-
 function getDoctorSlotQueues(doctor, date = new Date()) {
   const today = getTodayKey(date);
 
@@ -255,39 +234,24 @@ function getDoctorSlotQueues(doctor, date = new Date()) {
     return [];
   }
 
-  const todaySchedule = getDaySchedule(
-    doctor?.schedule,
-    today
-  );
+  const todaySchedule = getDaySchedule(doctor?.schedule, today);
 
-  if (
-    !todaySchedule?.active ||
-    !Array.isArray(todaySchedule.slots)
-  ) {
+  if (!todaySchedule?.active || !Array.isArray(todaySchedule.slots)) {
     return [];
   }
 
   return todaySchedule.slots
     .filter((slot) => slot?.active !== false)
     .map((slot) => {
-      const sessionState = getSlotSessionState(
-        doctor,
-        slot
-      );
+      const sessionState = getSlotSessionState(doctor, slot);
 
       return {
         slot,
         ...sessionState,
-        queueInfo: calculateSlotQueue(
-          doctor,
-          slot,
-          date
-        ),
+        queueInfo: calculateSlotQueue(doctor, slot, date),
       };
     });
 }
-
-
 
 function getDoctorStatus(doctor, now = new Date()) {
   const today = getTodayKey(now);
@@ -304,10 +268,7 @@ function getDoctorStatus(doctor, now = new Date()) {
     };
   }
 
-  const todaySchedule = getDaySchedule(
-    doctor?.schedule,
-    today
-  );
+  const todaySchedule = getDaySchedule(doctor?.schedule, today);
 
   if (!todaySchedule?.active) {
     return {
@@ -325,10 +286,7 @@ function getDoctorStatus(doctor, now = new Date()) {
     ? todaySchedule.slots
         .filter((slot) => slot?.active !== false)
         .map((slot) => {
-          const sessionState = getSlotSessionState(
-            doctor,
-            slot
-          );
+          const sessionState = getSlotSessionState(doctor, slot);
 
           return {
             ...slot,
@@ -343,9 +301,7 @@ function getDoctorStatus(doctor, now = new Date()) {
             slot.closeMinutes != null &&
             slot.closeMinutes > slot.openMinutes
         )
-        .sort(
-          (a, b) => a.openMinutes - b.openMinutes
-        )
+        .sort((a, b) => a.openMinutes - b.openMinutes)
     : [];
 
   if (slots.length === 0) {
@@ -362,7 +318,6 @@ function getDoctorStatus(doctor, now = new Date()) {
 
   const currentMinutes = getIndiaMinutes(now);
 
-  // Only an unclosed slot can be considered open.
   const currentSlot = slots.find(
     (slot) =>
       !slot.isSessionClosed &&
@@ -374,9 +329,9 @@ function getDoctorStatus(doctor, now = new Date()) {
     return {
       isOpen: true,
       status: "Open Now",
-      timeText: `Today: ${formatTime(
-        currentSlot.open
-      )} - ${formatTime(currentSlot.close)}`,
+      timeText: `Today: ${formatTime(currentSlot.open)} - ${formatTime(
+        currentSlot.close
+      )}`,
       schedule: todaySchedule,
       currentSlot,
       nextSlot: null,
@@ -384,21 +339,16 @@ function getDoctorStatus(doctor, now = new Date()) {
     };
   }
 
-  // Find the next slot that has not been closed.
   const nextSlot =
     slots.find(
-      (slot) =>
-        !slot.isSessionClosed &&
-        slot.openMinutes > currentMinutes
+      (slot) => !slot.isSessionClosed && slot.openMinutes > currentMinutes
     ) || null;
 
   if (nextSlot) {
     return {
       isOpen: false,
       status: "Closed Now",
-      timeText: `Opens today at ${formatTime(
-        nextSlot.open
-      )}`,
+      timeText: `Opens today at ${formatTime(nextSlot.open)}`,
       schedule: todaySchedule,
       currentSlot: null,
       nextSlot,
@@ -408,8 +358,7 @@ function getDoctorStatus(doctor, now = new Date()) {
 
   const currentScheduledSlot = slots.find(
     (slot) =>
-      currentMinutes >= slot.openMinutes &&
-      currentMinutes < slot.closeMinutes
+      currentMinutes >= slot.openMinutes && currentMinutes < slot.closeMinutes
   );
 
   return {
@@ -424,7 +373,6 @@ function getDoctorStatus(doctor, now = new Date()) {
     isHoliday: false,
   };
 }
-
 
 function getClinicStatus(doctors, now = new Date()) {
   const availableDoctors = (doctors || []).filter(
@@ -496,8 +444,6 @@ function getClinicStatus(doctors, now = new Date()) {
   };
 }
 
- 
-
 function getBookingDateKey(booking) {
   if (!booking?.date) return "";
 
@@ -521,7 +467,6 @@ function getSlotKey(slot) {
   return `${slot.open || ""}-${slot.close || ""}`;
 }
 
-
 function normalizeSessionSlot(value) {
   if (!value) return null;
 
@@ -538,9 +483,7 @@ function normalizeSessionSlot(value) {
 }
 
 function getMatchingSession(doctor, slot) {
-  const sessions = Array.isArray(doctor?.sessions)
-    ? doctor.sessions
-    : [];
+  const sessions = Array.isArray(doctor?.sessions) ? doctor.sessions : [];
 
   const slotKey = normalizeSessionSlot(
     `${slot?.open || ""}-${slot?.close || ""}`
@@ -573,9 +516,7 @@ function getSlotSessionState(doctor, slot) {
     };
   }
 
-  const status = String(
-    session.status || ""
-  ).toLowerCase();
+  const status = String(session.status || "").toLowerCase();
 
   const isClosed =
     session.cancel === true ||
@@ -596,8 +537,7 @@ function getSlotSessionState(doctor, slot) {
       isSessionActive: false,
       isSessionClosed: true,
       sessionState:
-        session.sessionState ||
-        (status === "expired" ? "expired" : "closed"),
+        session.sessionState || (status === "expired" ? "expired" : "closed"),
     };
   }
 
@@ -621,14 +561,11 @@ function getSlotSessionState(doctor, slot) {
 
   return {
     session,
-    isSessionActive:
-      session.isSessionActive === true ||
-      status === "active",
+    isSessionActive: session.isSessionActive === true || status === "active",
     isSessionClosed: false,
     sessionState: status || "not-started",
   };
 }
-
 
 function getPriorityRank(booking) {
   return booking?.priority?.toLowerCase() === "emergency" ||
@@ -686,18 +623,10 @@ function getSlotBookings(doctor, dateKey, slot) {
   });
 }
 
-
 function calculateSlotQueue(doctor, slot, currentDate) {
-  const capacity =
-    Number(slot?.capacity ?? doctor?.capacity) || 0;
-
+  const capacity = Number(slot?.capacity ?? doctor?.capacity) || 0;
   const dateKey = getIndiaDateKey(currentDate);
-
-  const bookings = getSlotBookings(
-    doctor,
-    dateKey,
-    slot
-  );
+  const bookings = getSlotBookings(doctor, dateKey, slot);
 
   const activeBookings = bookings.filter(
     (booking) =>
@@ -710,47 +639,25 @@ function calculateSlotQueue(doctor, slot, currentDate) {
         "rejected",
         "refunded",
         "failed",
-      ].includes(
-        String(booking.status || "").toLowerCase()
-      )
+      ].includes(String(booking.status || "").toLowerCase())
   );
 
   const queue = sortQueue(activeBookings);
 
   const completedBookings = bookings.filter(
-    (booking) =>
-      String(booking.status || "").toLowerCase() ===
-      "completed"
+    (booking) => String(booking.status || "").toLowerCase() === "completed"
   );
 
-  const checkupStart = getMinutes(
-    slot?.checkupStartTime || slot?.open
-  );
-
+  const checkupStart = getMinutes(slot?.checkupStartTime || slot?.open);
   const closeTime = getMinutes(slot?.close);
-
   const currentMinutes = getIndiaMinutes(currentDate);
-
-  const duration = Math.max(
-    1,
-    Number(doctor?.duration) || 20
-  );
-
-  const isToday =
-    dateKey === getIndiaDateKey(new Date());
-
-  const sessionState = getSlotSessionState(
-    doctor,
-    slot
-  );
+  const duration = Math.max(1, Number(doctor?.duration) || 20);
+  const isToday = dateKey === getIndiaDateKey(new Date());
+  const sessionState = getSlotSessionState(doctor, slot);
 
   const isFinished =
     sessionState.isSessionClosed ||
-    (
-      isToday &&
-      closeTime != null &&
-      currentMinutes >= closeTime
-    );
+    (isToday && closeTime != null && currentMinutes >= closeTime);
 
   const isStarted =
     isToday &&
@@ -776,7 +683,6 @@ function calculateSlotQueue(doctor, slot, currentDate) {
   };
 }
 
-
 function normalizeSearchText(value) {
   return String(value || "")
     .toLowerCase()
@@ -794,30 +700,20 @@ function matchesClinicSearch(clinic, search) {
     `${clinic?.address || ""} ${clinic?.city || ""} ${clinic?.location || ""}`
   );
 
-  const doctors = Array.isArray(clinic?.doctors)
-    ? clinic.doctors
-    : [];
+  const doctors = Array.isArray(clinic?.doctors) ? clinic.doctors : [];
 
   const doctorMatches = doctors.some((doctor) => {
     const doctorName = normalizeSearchText(doctor?.name);
-    const specialization = normalizeSearchText(
-      doctor?.specialization
-    );
+    const specialization = normalizeSearchText(doctor?.specialization);
 
-    return (
-      doctorName.includes(query) ||
-      specialization.includes(query)
-    );
+    return doctorName.includes(query) || specialization.includes(query);
   });
 
-  return (
-    clinicName.includes(query) ||
-    location.includes(query) ||
-    doctorMatches
-  );
+  return clinicName.includes(query) || location.includes(query) || doctorMatches;
 }
 
 export default function ClinicsPage() {
+  const router = useRouter();
   const { data: session, status: sessionStatus } = useSession();
 
   const [location, setLocation] = useState("Select Location");
@@ -840,9 +736,11 @@ export default function ClinicsPage() {
     ? `zeriy-clinics-cache-${sessionId}`
     : null;
 
-  // ------------------------------------
-  // LOCATION
-  // ------------------------------------
+  useEffect(() => {
+    if (sessionStatus === "unauthenticated") {
+      router.replace("/login");
+    }
+  }, [sessionStatus, router]);
 
   useEffect(() => {
     function loadLocation() {
@@ -857,10 +755,7 @@ export default function ClinicsPage() {
         const parsed = JSON.parse(saved);
 
         setLocation(
-          parsed.name ||
-            parsed.address ||
-            parsed.location ||
-            "Select Location"
+          parsed.name || parsed.address || parsed.location || "Select Location"
         );
       } catch {
         setLocation("Select Location");
@@ -870,7 +765,6 @@ export default function ClinicsPage() {
     loadLocation();
 
     window.addEventListener("storage", loadLocation);
-
     window.addEventListener("locationUpdated", loadLocation);
 
     return () => {
@@ -878,10 +772,6 @@ export default function ClinicsPage() {
       window.removeEventListener("locationUpdated", loadLocation);
     };
   }, []);
-
-  // ------------------------------------
-  // CACHE HELPERS
-  // ------------------------------------
 
   function readCache() {
     if (!clinicsCacheKey) return null;
@@ -899,10 +789,7 @@ export default function ClinicsPage() {
 
       const parsed = JSON.parse(saved);
 
-      if (
-        !Array.isArray(parsed.data) ||
-        !Number.isFinite(parsed.cachedAt)
-      ) {
+      if (!Array.isArray(parsed.data) || !Number.isFinite(parsed.cachedAt)) {
         return null;
       }
 
@@ -926,21 +813,16 @@ export default function ClinicsPage() {
     clinicsMemoryCache.set(clinicsCacheKey, cache);
 
     try {
-      sessionStorage.setItem(
-        clinicsCacheKey,
-        JSON.stringify(cache)
-      );
+      sessionStorage.setItem(clinicsCacheKey, JSON.stringify(cache));
     } catch (error) {
       console.warn("Cache save error:", error);
     }
   }
 
-  // ------------------------------------
-  // FETCH CLINICS
-  // ------------------------------------
-
   useEffect(() => {
-    if (sessionStatus === "loading") return;
+    if (sessionStatus === "loading" || sessionStatus === "unauthenticated") {
+      return;
+    }
 
     if (!sessionId) {
       setClinicsData([]);
@@ -955,7 +837,6 @@ export default function ClinicsPage() {
     const cached = readCache();
 
     if (cached) {
-      // Immediately display previously loaded clinics.
       setClinicsData(cached.data);
       setLoading(false);
       setError(null);
@@ -974,40 +855,34 @@ export default function ClinicsPage() {
           cache: "no-store",
         });
 
-      const result = await response.json().catch(() => ({}));
+        const result = await response.json().catch(() => ({}));
 
-if (!response.ok) {
-  console.error("Clinics API failed:", {
-    status: response.status,
-    response: result,
-  });
+        if (!response.ok) {
+          console.error("Clinics API failed:", {
+            status: response.status,
+            response: result,
+          });
 
-  throw new Error(
-    result.error ||
-    result.message ||
-    `Clinics API failed with status ${response.status}`
-  );
-}
+          throw new Error(
+            result.error ||
+              result.message ||
+              `Clinics API failed with status ${response.status}`
+          );
+        }
 
-        if (
-          !result.success ||
-          !Array.isArray(result.clinics)
-        ) {
+        if (!result.success || !Array.isArray(result.clinics)) {
           throw new Error("Invalid clinics response");
         }
 
         if (cancelled) return;
 
-        // Update cache and UI only after successful response.
         saveCache(result.clinics);
-
         setClinicsData(result.clinics);
         setError(null);
       } catch (error) {
         console.error("Clinic fetch error:", error);
 
         if (!cancelled) {
-          // Never remove previously displayed cached data.
           if (!cached) {
             const latestCache = readCache();
 
@@ -1015,9 +890,7 @@ if (!response.ok) {
               setClinicsData(latestCache.data);
               setError(null);
             } else {
-              setError(
-                "Unable to load clinics. Please try again."
-              );
+              setError("Unable to load clinics. Please try again.");
             }
           }
         }
@@ -1030,28 +903,19 @@ if (!response.ok) {
       }
     }
 
-    const isFresh =
-      cached &&
-      Date.now() - cached.cachedAt < CACHE_TTL;
+    const isFresh = cached && Date.now() - cached.cachedAt < CACHE_TTL;
 
     if (!isFresh) {
       fetchClinics();
     }
 
-    const interval = setInterval(
-      fetchClinics,
-      REFRESH_INTERVAL
-    );
+    const interval = setInterval(fetchClinics, REFRESH_INTERVAL);
 
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
   }, [sessionId, sessionStatus, clinicsCacheKey]);
-
-  // ------------------------------------
-  // CURRENT TIME
-  // ------------------------------------
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -1060,10 +924,6 @@ if (!response.ok) {
 
     return () => clearInterval(interval);
   }, []);
-
-  // ------------------------------------
-  // USER COORDINATES
-  // ------------------------------------
 
   const userCoordinates = useMemo(() => {
     const latitude = Number(session?.user?.latitude);
@@ -1082,14 +942,7 @@ if (!response.ok) {
     }
 
     return null;
-  }, [
-    session?.user?.latitude,
-    session?.user?.longitude,
-  ]);
-
-  // ------------------------------------
-  // FILTER AND CALCULATE CLINIC DETAILS
-  // ------------------------------------
+  }, [session?.user?.latitude, session?.user?.longitude]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1112,11 +965,7 @@ if (!response.ok) {
           matchingClinics.map(async (clinic) => {
             let roadDistance = null;
 
-            if (
-              userCoordinates &&
-              clinic.lat != null &&
-              clinic.lng != null
-            ) {
+            if (userCoordinates && clinic.lat != null && clinic.lng != null) {
               roadDistance = await calculateDistance(
                 userCoordinates.lat,
                 userCoordinates.lng,
@@ -1127,72 +976,52 @@ if (!response.ok) {
 
             const doctors = Array.isArray(clinic.doctors)
               ? clinic.doctors.filter(
-                  (doctor) =>
-                    doctor &&
-                    doctor.isActive !== false
+                  (doctor) => doctor && doctor.isActive !== false
                 )
               : [];
 
-          
-const doctorsWithStatus = doctors.map((doctor) => {
-  const doctorStatus = getDoctorStatus(
-    doctor,
-    currentTime
-  );
+            const doctorsWithStatus = doctors.map((doctor) => {
+              const doctorStatus = getDoctorStatus(doctor, currentTime);
+              const activeSlot = doctorStatus.currentSlot;
+              const slotQueues = getDoctorSlotQueues(doctor, currentTime);
 
-  const activeSlot = doctorStatus.currentSlot;
+              const activeQueueInfo = activeSlot
+                ? calculateSlotQueue(doctor, activeSlot, currentTime)
+                : {
+                    total: 0,
+                    capacity: 0,
+                    peopleAhead: 0,
+                    waiting: 0,
+                    serving: null,
+                    completed: 0,
+                    queue: [],
+                    servingIndex: -1,
+                    isStarted: false,
+                    isFinished: false,
+                    isSessionClosed: false,
+                    sessionState: "not-started",
+                    nextPatient: null,
+                    estimatedWait: 0,
+                  };
 
-  const slotQueues = getDoctorSlotQueues(
-    doctor,
-    currentTime
-  );
+              return {
+                ...doctor,
+                id: getDoctorId(doctor),
+                peopleAhead: activeQueueInfo.peopleAhead,
+                activeSlot,
+                activeQueueInfo,
+                slotQueues,
+                status: doctorStatus,
+              };
+            });
 
-  const activeQueueInfo = activeSlot
-    ? calculateSlotQueue(
-        doctor,
-        activeSlot,
-        currentTime
-      )
-    : {
-        total: 0,
-        capacity: 0,
-        peopleAhead: 0,
-        waiting: 0,
-        serving: null,
-        completed: 0,
-        queue: [],
-        servingIndex: -1,
-        isStarted: false,
-        isFinished: false,
-        isSessionClosed: false,
-        sessionState: "not-started",
-        nextPatient: null,
-        estimatedWait: 0,
-      };
-
-  return {
-    ...doctor,
-    id: getDoctorId(doctor),
-    peopleAhead: activeQueueInfo.peopleAhead,
-    activeSlot,
-    activeQueueInfo,
-    slotQueues,
-    status: doctorStatus,
-  };
-});
-
-
-            const clinicStatus = getClinicStatus(
-              doctors,
-              currentTime
-            );
+            const clinicStatus = getClinicStatus(doctors, currentTime);
 
             return {
               ...clinic,
               distance: roadDistance?.distance ?? null,
               duration: roadDistance?.duration ?? null,
-              isRoadDistance:
-                roadDistance?.isRoadDistance ?? false,
+              isRoadDistance: roadDistance?.isRoadDistance ?? false,
               clinicStatus,
               doctors: doctorsWithStatus,
               doctorsWithStatus,
@@ -1215,12 +1044,7 @@ const doctorsWithStatus = doctors.map((doctor) => {
 
         setFilteredClinics(clinicsWithDetails);
       } catch (error) {
-        console.error(
-          "Clinic processing error:",
-          error
-        );
-
-        // Keep the previous clinic list if processing fails.
+        console.error("Clinic processing error:", error);
       } finally {
         if (!cancelled) {
           setDistanceLoading(false);
@@ -1233,21 +1057,11 @@ const doctorsWithStatus = doctors.map((doctor) => {
     return () => {
       cancelled = true;
     };
-  }, [
-    clinicsData,
-    search,
-    userCoordinates,
-    currentTime,
-  ]);
+  }, [clinicsData, search, userCoordinates, currentTime]);
 
-  const shortLocation =
-    location.split(",")[0].trim() || "Select Location";
+  const shortLocation = location.split(",")[0].trim() || "Select Location";
 
-  // ------------------------------------
-  // RENDER
-  // ------------------------------------
-
-  if (sessionStatus === "loading") {
+  if (sessionStatus === "loading" || sessionStatus === "unauthenticated") {
     return <LoadingScreen />;
   }
 
@@ -1256,12 +1070,8 @@ const doctorsWithStatus = doctors.map((doctor) => {
       <Header showBack={true} />
 
       <section className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
-
-        {/* PAGE HEADER */}
-
         <div className="mb-5 sm:mb-6">
           <div className="flex flex-col gap-4">
-
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-indigo-600">
@@ -1270,9 +1080,7 @@ const doctorsWithStatus = doctors.map((doctor) => {
 
                 <span className="text-xs text-gray-400">
                   {filteredClinics.length}{" "}
-                  {filteredClinics.length === 1
-                    ? "clinic"
-                    : "clinics"} nearby
+                  {filteredClinics.length === 1 ? "clinic" : "clinics"} nearby
                 </span>
               </div>
 
@@ -1281,15 +1089,12 @@ const doctorsWithStatus = doctors.map((doctor) => {
               </h2>
 
               <p className="mt-1 max-w-2xl text-sm leading-6 text-gray-500">
-                Find nearby clinics, compare doctors,
-                check live queues, and book your consultation.
+                Find nearby clinics, compare doctors, check live queues, and
+                book your consultation.
               </p>
             </div>
 
-            {/* SEARCH AND LOCATION */}
-
             <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center">
-
               <div className="relative min-w-0 flex-1">
                 <Search
                   size={18}
@@ -1299,9 +1104,7 @@ const doctorsWithStatus = doctors.map((doctor) => {
                 <input
                   type="text"
                   value={search}
-                  onChange={(e) =>
-                    setSearch(e.target.value)
-                  }
+                  onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search clinics, doctors or specialization..."
                   className="h-12 w-full rounded-xl border border-gray-200 bg-white pl-10 pr-10 text-sm text-gray-800 shadow-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
                 />
@@ -1320,40 +1123,28 @@ const doctorsWithStatus = doctors.map((doctor) => {
 
               <Link
                 href="/profile"
-className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200 bg-white px-3.5 shadow-sm transition-all duration-150 hover:border-indigo-300 active:scale-95 active:bg-indigo-50 active:border-indigo-400 sm:w-auto sm:min-w-[230px]"              >
+                className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200 bg-white px-3.5 shadow-sm transition-all duration-150 hover:border-indigo-300 active:scale-95 active:bg-indigo-50 active:border-indigo-400 sm:w-auto sm:min-w-[230px]"
+              >
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50">
-                  <MapPin
-                    size={17}
-                    className="text-indigo-600"
-                  />
+                  <MapPin size={17} className="text-indigo-600" />
                 </div>
 
                 <p className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-800">
                   {shortLocation}
                 </p>
 
-                <ChevronRight
-                  size={17}
-                  className="shrink-0 text-gray-400"
-                />
+                <ChevronRight size={17} className="shrink-0 text-gray-400" />
               </Link>
             </div>
           </div>
         </div>
 
-        {/* DISTANCE STATUS */}
-
         {distanceLoading && filteredClinics.length > 0 && (
           <div className="mb-4 flex items-center gap-2 text-xs text-gray-500">
-            <Loader2
-              size={14}
-              className="animate-spin text-indigo-600"
-            />
+            <Loader2 size={14} className="animate-spin text-indigo-600" />
             Updating clinic distances...
           </div>
         )}
-
-        {/* ERROR */}
 
         {error && clinicsData.length === 0 && (
           <div className="rounded-2xl border border-red-200 bg-red-50 px-5 py-12 text-center">
@@ -1361,9 +1152,7 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
               Failed to load clinics
             </h3>
 
-            <p className="mt-1 text-sm text-red-600">
-              {error}
-            </p>
+            <p className="mt-1 text-sm text-red-600">{error}</p>
 
             <button
               type="button"
@@ -1375,78 +1164,55 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
           </div>
         )}
 
-        {/* INITIAL LOADING */}
+        {loading && clinicsData.length === 0 && !error && (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-gray-200 bg-white px-5 py-16 shadow-sm">
+            <Loader2 size={32} className="animate-spin text-indigo-600" />
 
-        {loading &&
-          clinicsData.length === 0 &&
-          !error && (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-gray-200 bg-white px-5 py-16 shadow-sm">
-              <Loader2
-                size={32}
-                className="animate-spin text-indigo-600"
-              />
+            <h3 className="mt-4 text-base font-semibold text-gray-900">
+              Loading clinics...
+            </h3>
 
-              <h3 className="mt-4 text-base font-semibold text-gray-900">
-                Loading clinics...
-              </h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Please wait while we retrieve clinic information.
+            </p>
+          </div>
+        )}
 
-              <p className="mt-1 text-sm text-gray-500">
-                Please wait while we retrieve clinic information.
-              </p>
-            </div>
-          )}
+        {!loading && !error && clinicsData.length === 0 && (
+          <div className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center">
+            <Search size={25} className="mx-auto text-gray-400" />
 
-        {/* EMPTY DATABASE */}
+            <h3 className="mt-4 text-base font-semibold text-gray-900">
+              No clinics available
+            </h3>
 
-        {!loading &&
-          !error &&
-          clinicsData.length === 0 && (
-            <div className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center">
-              <Search
-                size={25}
-                className="mx-auto text-gray-400"
-              />
+            <p className="mt-1 text-sm text-gray-500">
+              No clinics have been registered yet.
+            </p>
+          </div>
+        )}
 
-              <h3 className="mt-4 text-base font-semibold text-gray-900">
-                No clinics available
-              </h3>
+        {!loading && clinicsData.length > 0 && filteredClinics.length === 0 && (
+          <div className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center">
+            <Search size={25} className="mx-auto text-gray-400" />
 
-              <p className="mt-1 text-sm text-gray-500">
-                No clinics have been registered yet.
-              </p>
-            </div>
-          )}
+            <h3 className="mt-4 text-base font-semibold text-gray-900">
+              No clinics found
+            </h3>
 
-        {/* NO SEARCH RESULTS */}
+            <p className="mt-1 text-sm text-gray-500">
+              Try another clinic name, doctor or specialization.
+            </p>
 
-        {!loading &&
-          clinicsData.length > 0 &&
-          filteredClinics.length === 0 && (
-            <div className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center">
-              <Search
-                size={25}
-                className="mx-auto text-gray-400"
-              />
-
-              <h3 className="mt-4 text-base font-semibold text-gray-900">
-                No clinics found
-              </h3>
-
-              <p className="mt-1 text-sm text-gray-500">
-                Try another clinic name, doctor or specialization.
-              </p>
-
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                className="mt-4 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
-              >
-                Clear Search
-              </button>
-            </div>
-          )}
-
-        {/* CLINIC LIST */}
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="mt-4 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+            >
+              Clear Search
+            </button>
+          </div>
+        )}
 
         {filteredClinics.length > 0 && (
           <div className="space-y-5">
@@ -1455,11 +1221,8 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                 key={clinic._id}
                 className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:border-indigo-200 hover:shadow-md"
               >
-                {/* CLINIC HEADER */}
-
                 <div className="p-4 sm:p-5">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-lg font-bold tracking-tight text-gray-900">
@@ -1468,10 +1231,7 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
 
                         {clinic.rating && (
                           <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700">
-                            <Star
-                              size={12}
-                              fill="currentColor"
-                            />
+                            <Star size={12} fill="currentColor" />
                             {clinic.rating}
                           </span>
                         )}
@@ -1502,9 +1262,7 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                             className="shrink-0 text-red-500"
                           />
 
-                          <span>
-                            {clinic.address}
-                          </span>
+                          <span>{clinic.address}</span>
                         </div>
 
                         {clinic.distance != null && (
@@ -1512,17 +1270,11 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                             <MapPin size={10} />
 
                             {clinic.distance < 1
-                              ? `${Math.round(
-                                  clinic.distance * 1000
-                                )} m away`
-                              : `${clinic.distance.toFixed(
-                                  1
-                                )} km away`}
+                              ? `${Math.round(clinic.distance * 1000)} m away`
+                              : `${clinic.distance.toFixed(1)} km away`}
 
                             {!clinic.isRoadDistance && (
-                              <span className="text-gray-400">
-                                (approx.)
-                              </span>
+                              <span className="text-gray-400">(approx.)</span>
                             )}
                           </span>
                         )}
@@ -1530,14 +1282,10 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
 
                       <div className="mt-4 flex flex-wrap gap-2">
                         <div className="inline-flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-2">
-                          <Stethoscope
-                            size={15}
-                            className="text-indigo-600"
-                          />
+                          <Stethoscope size={15} className="text-indigo-600" />
 
                           <p className="text-xs font-bold text-indigo-800">
-                            {clinic.doctors?.length || 0}{" "}
-                            Doctors
+                            {clinic.doctors?.length || 0} Doctors
                           </p>
                         </div>
 
@@ -1567,8 +1315,6 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                   </div>
                 </div>
 
-                {/* DOCTOR SECTION */}
-
                 <div className="border-t border-gray-100 bg-gray-50/70 p-4 sm:p-5">
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <div>
@@ -1588,12 +1334,7 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
 
                   {clinic.doctorsWithStatus?.length > 0 ? (
                     <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                      {clinic.doctorsWithStatus.map((doctor) => 
-                      
-
-
-                      (
-  
+                      {clinic.doctorsWithStatus.map((doctor) => (
                         <div
                           key={getDoctorId(doctor)}
                           className="min-w-0 rounded-xl border border-gray-200 bg-white p-3.5 sm:p-4"
@@ -1616,8 +1357,7 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                                 </p>
 
                                 <p className="truncate text-[11px] text-gray-500">
-                                  {doctor.specialization ||
-                                    "General Physician"}
+                                  {doctor.specialization || "General Physician"}
                                 </p>
                               </div>
                             </div>
@@ -1636,31 +1376,30 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                           {doctor.slotQueues?.length > 0 ? (
                             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                               {doctor.slotQueues.map(
-  ({
-    slot,
-    queueInfo,
-    isSessionClosed,
-    sessionState,
-  }) => {
-    const isCurrentSlot =
-      doctor.activeSlot?.open === slot.open &&
-      doctor.activeSlot?.close === slot.close;
+                                ({
+                                  slot,
+                                  queueInfo,
+                                  isSessionClosed,
+                                  sessionState,
+                                }) => {
+                                  const isCurrentSlot =
+                                    doctor.activeSlot?.open === slot.open &&
+                                    doctor.activeSlot?.close === slot.close;
 
-    const slotUnavailable =
-      isSessionClosed ||
-      queueInfo.isFinished;
+                                  const slotUnavailable =
+                                    isSessionClosed || queueInfo.isFinished;
 
                                   return (
                                     <div
-  key={getSlotKey(slot)}
-  className={`min-w-0 rounded-xl border p-3 ${
-    slotUnavailable
-      ? "border-red-200 bg-red-50/50"
-      : isCurrentSlot
-      ? "border-green-200 bg-green-50/60"
-      : "border-gray-100 bg-gray-50/70"
-  }`}
->
+                                      key={getSlotKey(slot)}
+                                      className={`min-w-0 rounded-xl border p-3 ${
+                                        slotUnavailable
+                                          ? "border-red-200 bg-red-50/50"
+                                          : isCurrentSlot
+                                          ? "border-green-200 bg-green-50/60"
+                                          : "border-gray-100 bg-gray-50/70"
+                                      }`}
+                                    >
                                       <div className="flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-1.5">
                                           <Clock
@@ -1674,15 +1413,17 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                                           </span>
                                         </div>
 
-                                      {slotUnavailable ? (
-  <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[8px] font-bold text-red-700">
-    {sessionState === "expired" ? "EXPIRED" : "CLOSED"}
-  </span>
-) : isCurrentSlot ? (
-  <span className="rounded-full bg-green-100 px-1.5 py-0.5 text-[8px] font-bold text-green-700">
-    NOW
-  </span>
-) : null}
+                                        {slotUnavailable ? (
+                                          <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[8px] font-bold text-red-700">
+                                            {sessionState === "expired"
+                                              ? "EXPIRED"
+                                              : "CLOSED"}
+                                          </span>
+                                        ) : isCurrentSlot ? (
+                                          <span className="rounded-full bg-green-100 px-1.5 py-0.5 text-[8px] font-bold text-green-700">
+                                            NOW
+                                          </span>
+                                        ) : null}
                                       </div>
 
                                       <div className="mt-3 flex items-center justify-between gap-2">
@@ -1707,11 +1448,11 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                                         </div>
 
                                         {isCurrentSlot &&
-  !slotUnavailable &&
-  doctor.status?.isOpen &&
-  !doctor.status?.isHoliday &&
-  doctor.isEmergency !== true &&
-  doctor.isSessionActive && (
+                                          !slotUnavailable &&
+                                          doctor.status?.isOpen &&
+                                          !doctor.status?.isHoliday &&
+                                          doctor.isEmergency !== true &&
+                                          doctor.isSessionActive && (
                                             <Link
                                               href={`/services/clinics/${clinic._id}/emergency?doctor=${encodeURIComponent(
                                                 getDoctorId(doctor)
@@ -1723,7 +1464,6 @@ className="flex h-12 w-full items-center gap-3 rounded-xl border border-gray-200
                                             </Link>
                                           )}
                                       </div>
-
                                     </div>
                                   );
                                 }

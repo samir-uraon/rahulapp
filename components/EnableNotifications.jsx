@@ -384,74 +384,88 @@ export default function EnableNotifications({
     return null;
   }
 
-  // COMPACT MODE (for ProfilePage sticky header)
+ 
+// COMPACT MODE (for ProfilePage sticky header)
 if (compact) {
-    return (
-      <div className="relative flex w-full items-center sm:w-auto">
-        <div
-          className={`inline-flex min-h-9 w-full items-center justify-between gap-2.5 rounded-xl border px-4 py-2 text-sm font-semibold shadow-sm sm:min-h-9 sm:w-auto sm:justify-start sm:px-3 sm:py-2 sm:text-xs ${
-            enabled
-              ? "border-indigo-200 bg-indigo-50 text-indigo-700"
-              : "border-slate-200 bg-white text-slate-600"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {loading ? (
-              <LoaderCircle
-                size={15}
-                className="shrink-0 animate-spin text-indigo-600"
-              />
-            ) : enabled ? (
-              <Bell size={15} className="shrink-0 text-indigo-600" />
-            ) : (
-              <BellOff size={15} className="shrink-0 text-slate-400" />
-            )}
-
-            <span className="whitespace-nowrap">
-              {loading ? "Saving..." : enabled ? "Alerts On" : "Alerts Off"}
-            </span>
-          </div>
-
-          {/* ONLY the toggle switch is a button */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={
-              enabled
-                ? "Disable push notifications"
-                : "Enable push notifications"
-            }
-            onClick={handleToggle}
-            disabled={loading}
-            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-60 ${
-              enabled ? "bg-indigo-600" : "bg-slate-300"
-            }`}
-          >
-            <span
-              className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                enabled ? "translate-x-[18px]" : "translate-x-[3px]"
-              }`}
+  return (
+    <div className="relative flex w-full min-w-0 items-center sm:w-auto">
+      <div
+        className={`flex min-h-[40px] w-full min-w-0 items-center justify-between gap-3 rounded-xl border px-3 py-2 shadow-sm sm:w-auto sm:gap-3 sm:px-3.5 ${
+          enabled
+            ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+            : "border-slate-200 bg-white text-slate-600"
+        }`}
+      >
+        {/* Notification status */}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {loading ? (
+            <LoaderCircle
+              size={16}
+              className="shrink-0 animate-spin text-indigo-600"
             />
-          </button>
+          ) : enabled ? (
+            <Bell
+              size={16}
+              className="shrink-0 text-indigo-600"
+            />
+          ) : (
+            <BellOff
+              size={16}
+              className="shrink-0 text-slate-400"
+            />
+          )}
+
+          <span className="truncate whitespace-nowrap text-[13px] font-semibold leading-5 sm:text-sm">
+            {loading
+              ? "Saving..."
+              : enabled
+                ? "Alerts On"
+                : "Alerts Off"}
+          </span>
         </div>
 
-        {message && (
-          <p
-            role="status"
-            aria-live="polite"
-            className={`pointer-events-none absolute right-0 top-full z-40 mt-2 w-max max-w-[min(220px,calc(100vw-2rem))] rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shadow-md ${
-              message.includes("successfully")
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border-red-200 bg-red-50 text-red-600"
+        {/* Toggle switch */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={
+            enabled
+              ? "Disable push notifications"
+              : "Enable push notifications"
+          }
+          onClick={handleToggle}
+          disabled={loading}
+          className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer appearance-none items-center rounded-full border-0 p-0 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+            enabled ? "bg-indigo-600" : "bg-slate-300"
+          }`}
+        >
+          <span
+            className={`pointer-events-none absolute left-[3px] h-[16px] w-[16px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
+              enabled ? "translate-x-[18px]" : "translate-x-0"
             }`}
-          >
-            {message}
-          </p>
-        )}
+          />
+        </button>
       </div>
-    );
-  }
+
+      {/* Status message */}
+      {message && (
+        <p
+          role="status"
+          aria-live="polite"
+          className={`pointer-events-none absolute right-0 top-full z-50 mt-2 w-max max-w-[calc(100vw-32px)] break-words rounded-lg border px-3 py-2 text-[11px] font-medium leading-4 shadow-lg ${
+            message.includes("successfully")
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-red-200 bg-red-50 text-red-600"
+          }`}
+        >
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 
  
 // FULL CARD MODE
