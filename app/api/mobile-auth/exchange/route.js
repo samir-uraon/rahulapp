@@ -6,7 +6,8 @@ import clientPromise from "@/lib/mongodb";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SESSION_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
+const SITE_URL = "https://www.zeriy.com";
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
 
 const ALLOWED_COOKIE_NAMES = new Set([
   "__Secure-authjs.session-token",
@@ -32,7 +33,6 @@ export async function GET(req) {
     const client = await clientPromise;
     const db = client.db(process.env.MONGODB || "rahul");
 
-    // Atomically consume the code so it cannot be reused
     const result = await db
       .collection("mobile_auth_codes")
       .findOneAndDelete({
@@ -81,11 +81,9 @@ export async function GET(req) {
       address: user.address || null,
       latitude: user.latitude ?? null,
       longitude: user.longitude ?? null,
-       webPushEnabled:user.webPushEnabled===true
+      webPushEnabled: user.webPushEnabled === true,
     };
 
-    // Auth.js v5 (authjs.* cookies) uses the cookie name as salt.
-    // NextAuth v4 (next-auth.* cookies) uses an empty salt.
     const salt = cookieName.includes("authjs") ? cookieName : "";
 
     const sessionToken = await encode({
@@ -95,19 +93,12 @@ export async function GET(req) {
       token: tokenPayload,
     });
 
-    const redirectUrl = new URL("/", req.url);
-    if (
-      redirectUrl.protocol === "http:" &&
-      !redirectUrl.hostname.includes("localhost")
-    ) {
-      redirectUrl.protocol = "https:";
-    }
+    const redirectUrl = new URL("/", SITE_URL);
 
     const response = NextResponse.redirect(redirectUrl);
 
     response.cookies.set(cookieName, sessionToken, {
       httpOnly: true,
-      // "__Secure-" cookies must be secure
       secure: cookieName.startsWith("__Secure-") || redirectUrl.protocol === "https:",
       sameSite: "lax",
       path: "/",

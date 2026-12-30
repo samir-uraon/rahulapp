@@ -589,7 +589,7 @@ export default function ProfilePage() {
 
           <Link
             href="/my-bookings"
-            className="flex items-center gap-2 rounded-xl bg-indigo-50 px-3 py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 sm:text-sm"
+            className="flex items-center gap-2 rounded-xl bg-indigo-50 px-3 py-2.5 text-xs font-semibold text-indigo-700 transition hover:text-slate-600 sm:text-sm shadow-md"
           >
             <CalendarCheck size={16} />
             My Bookings

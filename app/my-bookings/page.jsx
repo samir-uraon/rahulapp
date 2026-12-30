@@ -2983,7 +2983,7 @@ export default function MyBookingsPage() {
       <>
         <Header showBack={true} />
 
-        <main className="min-h-screen bg-gray-50 px-4 py-12">
+        <main className="min-h-screen bg-gray-50 px-4 py-12 pt-[110px]  sm:pt-[130px]">
           <div className="mx-auto max-w-5xl animate-pulse">
             <div className="h-8 w-56 rounded bg-gray-200" />
             <div className="mt-3 h-4 w-80 max-w-full rounded bg-gray-200" />
@@ -3039,7 +3039,7 @@ export default function MyBookingsPage() {
     <>
       <Header showBack={true} />
 
-      <main className="min-h-screen bg-gray-50 px-4  pt-[95px]  sm:pt-[125px] lg:px-8 sm:px-6">
+      <main className="min-h-screen bg-gray-50 px-4  pt-[110px]  sm:pt-[130px] lg:px-8 sm:px-6">
         <div className="mx-auto max-w-5xl">
 
           {/* PAGE HEADER */}

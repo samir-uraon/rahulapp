@@ -1141,7 +1141,7 @@ const doctors = useMemo(() => {
 }, [clinic, currentTime, today]);
 
   return (
-    <main className="min-h-screen bg-gray-50 pt-28 sm:pt-32">
+    <main className="min-h-screen bg-gray-50 pt-[100px]  sm:pt-[100px]">
       <YouTubeLoader isLoading={loadingClinic || status === "loading"} />
 
       <Header showBack={false} />

@@ -6,7 +6,6 @@ import clientPromise from "@/lib/mongodb";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Two slashes: must match Linking.createURL("auth/callback") and the Android intent filter
 const APP_CALLBACK = "zeriy://auth/callback";
 
 const SESSION_COOKIE_NAMES = [
@@ -38,7 +37,6 @@ export async function GET(req) {
       );
     }
 
-    // Which session cookie did Chrome actually receive? (differs between v4 and v5)
     const cookieName = SESSION_COOKIE_NAMES.find(
       (name) => req.cookies.get(name)?.value || req.cookies.get(`${name}.0`)?.value
     );
@@ -50,10 +48,9 @@ export async function GET(req) {
       );
     }
 
-    // One-time random code, only its SHA-256 hash is stored
     const code = crypto.randomBytes(32).toString("base64url");
     const codeHash = crypto.createHash("sha256").update(code).digest("hex");
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + 2 * 60 * 1000);
 
     const client = await clientPromise;
     const db = client.db(process.env.MONGODB || "rahul");
@@ -71,17 +68,14 @@ export async function GET(req) {
         address: token.address || null,
         latitude: token.latitude ?? null,
         longitude: token.longitude ?? null,
-        webPushEnabled:token.webPushEnabled===true
+        webPushEnabled: token.webPushEnabled === true,
       },
       expiresAt,
       createdAt: new Date(),
     });
 
-    // base64url is URL-safe, so no extra escaping is needed
     const link = `${APP_CALLBACK}?code=${code}`;
 
-    // Return an HTML page (not a 302): Chrome blocks silent redirects to custom schemes,
-    // but allows a script navigation and, as a fallback, a tapped link.
     const html = `<!doctype html>
 <html>
 <head>
