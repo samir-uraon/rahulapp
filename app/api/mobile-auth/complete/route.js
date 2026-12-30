@@ -6,7 +6,8 @@ import clientPromise from "@/lib/mongodb";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Two slashes: must match Linking.createURL("auth/callback") and the Android intent filter
+// Two slashes: must match Linking.createURL("auth/callback") and the Android intent filter.
+// If using Universal Links / App Links instead of a custom scheme, change to "https://www.zeriy.com/auth/callback"
 const APP_CALLBACK = "zeriy://auth/callback";
 
 const SESSION_COOKIE_NAMES = [
@@ -71,7 +72,7 @@ export async function GET(req) {
         address: token.address || null,
         latitude: token.latitude ?? null,
         longitude: token.longitude ?? null,
-        webPushEnabled:token.webPushEnabled===true
+        webPushEnabled: token.webPushEnabled === true,
       },
       expiresAt,
       createdAt: new Date(),
