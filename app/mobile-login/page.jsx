@@ -20,7 +20,7 @@ export default function MobileLogin() {
     try {
       await signIn("google", {
         callbackUrl:
-          "https://zeriy.vercel.app/api/mobile-auth/complete",
+          `${process.env.NEXTAUTH_URL}/api/mobile-auth/complete`,
         redirect: true,
       });
     } catch (err) {
