@@ -899,7 +899,7 @@ export default function LocationMapModal({
           onClick={handleLiveLocation}
           disabled={locating}
           title="My Location"
-          className="absolute right-20 top-4 z-[500] flex  items-center gap-2 rounded-xl border border-gray-200 bg-white p-2.5 text-xs font-semibold text-gray-800 shadow-lg transition hover:bg-violet-50 disabled:opacity-60 sm:text-sm"
+          className="absolute sm:right-18 right-15 top-4 z-[500] flex  items-center gap-2 rounded-xl border border-gray-200 bg-white p-2.5 text-xs font-semibold text-gray-800 shadow-lg transition hover:bg-violet-50 disabled:opacity-60 sm:text-sm"
         >
           {locating ? (
             <Loader2

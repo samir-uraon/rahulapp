@@ -1,4 +1,3 @@
-
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
@@ -8,10 +7,6 @@ import { ObjectId } from "mongodb";
 import clientPromise from "@/lib/mongodb";
 
 const DATABASE_NAME = process.env.MONGODB || "rahul";
-
-// ==========================================
-// ACCOUNT STATUS
-// ==========================================
 
 function isCustomerActive(user) {
   if (!user) return false;
@@ -23,24 +18,12 @@ function isCustomerActive(user) {
   );
 }
 
-// ==========================================
-// AUTH OPTIONS
-// ==========================================
-
 export const authOptions = {
   providers: [
-    // ======================================
-    // GOOGLE LOGIN
-    // ======================================
-
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
     }),
-
-    // ======================================
-    // EMAIL / PHONE + PASSWORD LOGIN
-    // ======================================
 
     Credentials({
       name: "Credentials",
@@ -79,7 +62,6 @@ export const authOptions = {
             return null;
           }
 
-          // CHECK CUSTOMER ACCOUNT STATUS
           if (!isCustomerActive(user)) {
             return null;
           }
@@ -93,7 +75,6 @@ export const authOptions = {
             return null;
           }
 
-          // EMAIL VERIFICATION
           if (user.isVerified !== true) {
             if (
               user.deleteAt &&
@@ -133,9 +114,6 @@ export const authOptions = {
             city: user.city || "",
             state: user.state || "",
             pinCode: user.pinCode || "",
-
-            webPushEnabled: user.webPushEnabled === true,
-            expoPushEnabled: user.expoPushEnabled === true,
           };
         } catch (error) {
           console.error("Authentication error:", error);
@@ -153,19 +131,11 @@ export const authOptions = {
     }),
   ],
 
-  // ==========================================
-  // SESSION CONFIGURATION
-  // ==========================================
-
   session: {
     strategy: "jwt",
   },
 
   callbacks: {
-    // ======================================
-    // GOOGLE LOGIN
-    // ======================================
-
     async signIn({ user, account }) {
       if (account?.provider !== "google") {
         return true;
@@ -186,7 +156,6 @@ export const authOptions = {
 
         const existingUser = await users.findOne({ email });
 
-        // EXISTING GOOGLE USER
         if (existingUser) {
           if (!isCustomerActive(existingUser)) {
             return false;
@@ -224,12 +193,6 @@ export const authOptions = {
           user.state = existingUser.state || "";
           user.pinCode = existingUser.pinCode || "";
 
-          user.webPushEnabled =
-            existingUser.webPushEnabled === true;
-
-          user.expoPushEnabled =
-            existingUser.expoPushEnabled === true;
-
           if (!existingUser.role) {
             await users.updateOne(
               { _id: existingUser._id },
@@ -240,7 +203,6 @@ export const authOptions = {
           return true;
         }
 
-        // CREATE NEW GOOGLE USER
         const result = await users.insertOne({
           name: user.name || "",
           email,
@@ -276,9 +238,6 @@ export const authOptions = {
         user.phone = "";
         user.role = "user";
 
-        user.webPushEnabled = false;
-        user.expoPushEnabled = false;
-
         user.location = "";
         user.locationName = "";
         user.locationType = "";
@@ -298,33 +257,21 @@ export const authOptions = {
       }
     },
 
-    // ======================================
-    // JWT CALLBACK
-    // ======================================
-
     async jwt({ token, user, trigger }) {
-      // ====================================
-      // INITIAL LOGIN
-      // ====================================
-
       if (user) {
         token.id = user.id;
         token.name = user.name || "";
         token.email = user.email || "";
 
-        // Google image stays separate.
         token.image = user.image || null;
-
-        // Cloudinary profile image.
         token.profileImage = user.profileImage || "";
 
         token.phone = user.phone || "";
         token.role = user.role || "user";
 
-        token.webPushEnabled = user.webPushEnabled === true;
-        token.expoPushEnabled = user.expoPushEnabled === true;
+        token.webPushEnabled = false;
+        token.expoPushEnabled = false;
 
-        // LOCATION
         token.location = user.location || "";
         token.locationName = user.locationName || "";
         token.locationType = user.locationType || "";
@@ -341,21 +288,18 @@ export const authOptions = {
         token.accountSuspended = false;
       }
 
-      // ====================================
-      // CUSTOMER ACCOUNT VALIDATION
-      // ====================================
-
       if (String(token.role || "").toLowerCase() === "user") {
         try {
           const userId = String(token.id || "");
 
           if (!ObjectId.isValid(userId)) {
             token.accountSuspended = true;
+            token.webPushEnabled = false;
+            token.expoPushEnabled = false;
           } else {
             const client = await clientPromise;
             const db = client.db(DATABASE_NAME);
 
-            // Fetch account status and profile data together.
             const customer = await db.collection("users").findOne(
               {
                 _id: new ObjectId(userId),
@@ -388,41 +332,20 @@ export const authOptions = {
               }
             );
 
-            token.accountSuspended =
-              !isCustomerActive(customer);
-
-            // ==================================
-            // REFRESH SESSION FROM MONGODB
-            // ==================================
+            token.accountSuspended = !isCustomerActive(customer);
 
             if (trigger === "update" && customer) {
-              // Never trust profile data sent by the client.
-              // Always use the database values.
-
               token.name = customer.name || "";
               token.email = customer.email || "";
               token.phone = customer.phone || "";
+              token.profileImage = customer.profileImage || "";
 
-              // Latest Cloudinary URL.
-              token.profileImage =
-                customer.profileImage || "";
+              token.webPushEnabled = customer.webPushEnabled === true;
+              token.expoPushEnabled = customer.expoPushEnabled === true;
 
-              // Notifications
-              token.webPushEnabled =
-                customer.webPushEnabled === true;
-
-              token.expoPushEnabled =
-                customer.expoPushEnabled === true;
-
-              // Location
               token.address = customer.address || "";
-
-              token.locationName =
-                customer.locationName || "";
-
-              token.locationType =
-                customer.locationType || "";
-
+              token.locationName = customer.locationName || "";
+              token.locationType = customer.locationType || "";
               token.location =
                 customer.address ||
                 customer.locationName ||
@@ -442,7 +365,6 @@ export const authOptions = {
               token.state = customer.state || "";
               token.pinCode = customer.pinCode || "";
 
-              // Refresh timestamp.
               token.profileImageUpdatedAt = Date.now();
             }
           }
@@ -452,22 +374,12 @@ export const authOptions = {
             error
           );
 
-          // FAIL CLOSED IF DATABASE CANNOT VERIFY ACCOUNT
           token.accountSuspended = true;
         }
       }
 
-      // ====================================
-      // NEVER ACCEPT ROLE OR ACCOUNT STATUS
-      // FROM CLIENT SESSION UPDATES.
-      // ====================================
-
       return token;
     },
-
-    // ======================================
-    // SESSION CALLBACK
-    // ======================================
 
     async session({ session, token }) {
       if (session.user) {
@@ -476,39 +388,26 @@ export const authOptions = {
         session.user.name = token.name || "";
         session.user.email = token.email || "";
 
-        // Google account image.
         session.user.image = token.image || null;
-
-        // Cloudinary uploaded profile image.
-        session.user.profileImage =
-          token.profileImage || "";
-
+        session.user.profileImage = token.profileImage || "";
         session.user.profileImageUpdatedAt =
           token.profileImageUpdatedAt || null;
 
         session.user.phone = token.phone || "";
-
         session.user.role = token.role || "user";
 
-        // CUSTOMER SUSPENSION STATUS
         session.user.accountSuspended =
           token.accountSuspended === true;
 
-        // NOTIFICATIONS
         session.user.webPushEnabled =
           token.webPushEnabled === true;
 
         session.user.expoPushEnabled =
           token.expoPushEnabled === true;
 
-        // LOCATION
         session.user.location = token.location || "";
-        session.user.locationName =
-          token.locationName || "";
-
-        session.user.locationType =
-          token.locationType || "";
-
+        session.user.locationName = token.locationName || "";
+        session.user.locationType = token.locationType || "";
         session.user.address = token.address || "";
 
         session.user.latitude = token.latitude ?? null;
@@ -522,10 +421,6 @@ export const authOptions = {
       return session;
     },
   },
-
-  // ==========================================
-  // CUSTOM LOGIN PAGE
-  // ==========================================
 
   pages: {
     signIn: "/login",
